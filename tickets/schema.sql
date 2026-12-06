@@ -1,0 +1,60 @@
+-- BYO Tickets: схема базы D1 для новой базы (уже включает migrations/*).
+-- Применить: npx wrangler d1 execute byo-tickets --remote --file=schema.sql
+CREATE TABLE IF NOT EXISTS events (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  title       TEXT NOT NULL,
+  category    TEXT NOT NULL,
+  city        TEXT NOT NULL,
+  venue       TEXT NOT NULL DEFAULT '',
+  date        TEXT NOT NULL,              -- YYYY-MM-DD
+  image       TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  promoted_until TEXT NOT NULL DEFAULT '',   -- «Рекомендуем» до этой даты (YYYY-MM-DD)
+  created_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS events_date ON events(date);
+
+-- Где купить: продавец, цена «от», ссылка (партнёрская, если есть)
+CREATE TABLE IF NOT EXISTS offers (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_id   INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  seller     TEXT NOT NULL,
+  url        TEXT NOT NULL,
+  price_from REAL,
+  currency   TEXT NOT NULL DEFAULT 'BYN',
+  clicks     INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS offers_event ON offers(event_id);
+
+-- Барахолка: лоты пользователей
+CREATE TABLE IF NOT EXISTS lots (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id    INTEGER NOT NULL,
+  username   TEXT NOT NULL,
+  title      TEXT NOT NULL,
+  city       TEXT NOT NULL DEFAULT '',
+  date       TEXT NOT NULL DEFAULT '',
+  price      REAL NOT NULL,
+  face       REAL,                         -- номинал
+  currency   TEXT NOT NULL DEFAULT 'BYN',
+  qty        INTEGER NOT NULL DEFAULT 1,
+  note       TEXT NOT NULL DEFAULT '',
+  status     TEXT NOT NULL DEFAULT 'active', -- active | sold
+  boosted_until   INTEGER NOT NULL DEFAULT 0,  -- поднят наверх до (ms)
+  highlight_until INTEGER NOT NULL DEFAULT 0,  -- выделен цветом до (ms)
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS lots_status ON lots(status, created_at);
+CREATE INDEX IF NOT EXISTS lots_user ON lots(user_id);
+
+-- Покупки за Telegram Stars
+CREATE TABLE IF NOT EXISTS purchases (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id    INTEGER NOT NULL,
+  item       TEXT NOT NULL,        -- theme:<id> | boost:<lotId> | highlight:<lotId>
+  stars      INTEGER NOT NULL,
+  charge_id  TEXT NOT NULL UNIQUE, -- telegram_payment_charge_id
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS purchases_user ON purchases(user_id);

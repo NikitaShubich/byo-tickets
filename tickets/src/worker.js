@@ -1,0 +1,581 @@
+// BYO Tickets — API для Telegram mini-app (афиша + барахолка билетов).
+// Cloudflare Worker + база D1 (binding DB). Статика mini-app лежит в ../public.
+//
+// Вход: mini-app присылает Telegram.WebApp.initData в заголовке X-Init-Data,
+// воркер проверяет подпись токеном бота (секрет BOT_TOKEN) и берёт оттуда id и @username.
+
+// Тип события (group) -> разделы (category). Фильтр в mini-app: сначала тип, потом раздел.
+const GROUPS = [
+  { id: "music", name: "Музыка" },
+  { id: "biz", name: "Бизнес и финансы" },
+  { id: "tech", name: "IT и хакатоны" },
+  { id: "show", name: "Шоу и юмор" },
+  { id: "sport", name: "Спорт и игры" },
+  { id: "culture", name: "Культура" },
+  { id: "life", name: "Город и тусовки" },
+];
+const CATEGORIES = [
+  { id: "rap", group: "music", name: "Рэп и хип-хоп" },
+  { id: "pop", group: "music", name: "Поп и эстрада" },
+  { id: "rock", group: "music", name: "Рок и альтернатива" },
+  { id: "electro", group: "music", name: "Электроника и DJ" },
+  { id: "fest", group: "music", name: "Фестивали" },
+  { id: "finance", group: "biz", name: "Финансы и инвестиции" },
+  { id: "business", group: "biz", name: "Бизнес и предпринимательство" },
+  { id: "marketing", group: "biz", name: "Маркетинг и SMM" },
+  { id: "crypto", group: "biz", name: "Крипта и Web3" },
+  { id: "it", group: "tech", name: "IT-конференции" },
+  { id: "hackathon", group: "tech", name: "Хакатоны" },
+  { id: "ai", group: "tech", name: "AI и нейросети" },
+  { id: "startup", group: "tech", name: "Стартапы и питчи" },
+  { id: "standup", group: "show", name: "Стендап" },
+  { id: "show", group: "show", name: "Шоу и ТВ-съёмки" },
+  { id: "blogers", group: "show", name: "Блогеры и встречи" },
+  { id: "esports", group: "sport", name: "Киберспорт" },
+  { id: "sport", group: "sport", name: "Спорт и матчи" },
+  { id: "fight", group: "sport", name: "Бои и MMA" },
+  { id: "theatre", group: "culture", name: "Театр и мюзиклы" },
+  { id: "expo", group: "culture", name: "Выставки" },
+  { id: "lecture", group: "culture", name: "Лекции и мастер-классы" },
+  { id: "party", group: "life", name: "Вечеринки" },
+  { id: "food", group: "life", name: "Гастро и маркеты" },
+  { id: "kids", group: "life", name: "Детям" },
+];
+const CURRENCIES = ["BYN", "RUB", "EUR", "USD"];
+
+// ---------- Монетизация (цены в Telegram Stars) ----------
+const FREE_THEMES = ["cream", "coral", "plum", "blue"];
+const PAID_THEMES = { "black-red": 50, "black-gray": 50, "white-pink": 50 }; // тема навсегда
+const BOOST = { stars: 50, days: 3 };      // лот вверху барахолки
+const HIGHLIGHT = { stars: 30, days: 7 };  // лот выделен цветом
+const DAY = 24 * 3600 * 1000;
+const MAX_ACTIVE_LOTS = 10; // на одного пользователя
+const INIT_DATA_TTL = 24 * 3600; // сек
+
+export default {
+  // Cron (wrangler.jsonc → triggers): еженедельная подборка событий в каналы.
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(postDigest(env).catch((e) => console.error(e)));
+  },
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
+    try {
+      return await route(request, env, url);
+    } catch (e) {
+      if (e instanceof HttpError) return json({ error: e.message }, e.status);
+      console.error(e);
+      return json({ error: "Ошибка сервера" }, 500);
+    }
+  },
+};
+
+async function route(request, env, url) {
+  const path = url.pathname.replace(/\/+$/, "");
+  const method = request.method;
+
+  // Вебхук бота: оплаты Stars и /start. Telegram подписывает запросы секретом из /api/setup.
+  if (path === "/api/tg/webhook" && method === "POST") return webhook(request, env, url);
+  // Один раз после деплоя: подключает вебхук и кнопку меню с mini-app.
+  if (path === "/api/setup" && method === "GET") return setup(env, url);
+
+  // Переход к продавцу: считаем клик и уводим по (партнёрской) ссылке.
+  let go = path.match(/^\/api\/go\/(\d+)$/);
+  if (go) {
+    const o = await env.DB.prepare("SELECT url FROM offers WHERE id = ?").bind(Number(go[1])).first();
+    if (!o) throw new HttpError(404, "Ссылка не найдена");
+    await env.DB.prepare("UPDATE offers SET clicks = clicks + 1 WHERE id = ?").bind(Number(go[1])).run();
+    return Response.redirect(o.url, 302);
+  }
+  const user = await auth(request, env); // null, если не из Telegram
+  const admin = !!user && adminIds(env).includes(user.id);
+
+  if (path === "/api/config" && method === "GET") {
+    return json({
+      groups: GROUPS,
+      categories: CATEGORIES,
+      currencies: CURRENCIES,
+      allowAboveFace: env.ALLOW_ABOVE_FACE === "1",
+      paidThemes: PAID_THEMES,
+      ownedThemes: user ? await ownedThemes(env, user.id) : [],
+      boost: BOOST,
+      highlight: HIGHLIGHT,
+      channelUrl: env.CHANNEL_URL || "",
+      payments: !!env.BOT_TOKEN,
+      user: user && { id: user.id, username: user.username || "", first_name: user.first_name || "" },
+      admin,
+    });
+  }
+
+  // ---------- Афиша ----------
+  if (path === "/api/events" && method === "GET") {
+    const q = (url.searchParams.get("q") || "").trim();
+    const cat = url.searchParams.get("cat") || "";
+    const group = url.searchParams.get("group") || "";
+    const city = (url.searchParams.get("city") || "").trim();
+    const where = ["date >= ?"];
+    const args = [today()];
+    if (cat) { where.push("category = ?"); args.push(cat); }
+    else if (group) {
+      const ids = CATEGORIES.filter((c) => c.group === group).map((c) => c.id);
+      if (ids.length) { where.push(`category IN (${ids.map(() => "?").join(",")})`); args.push(...ids); }
+    }
+    // Поиск по тексту делаем в JS: LIKE в SQLite не умеет без учёта регистра для кириллицы.
+    const { results: all } = await env.DB.prepare(
+      `SELECT * FROM events WHERE ${where.join(" AND ")} ORDER BY date ASC LIMIT 1000`
+    ).bind(...args).all();
+    const t = today();
+    const events = all
+      .filter((e) => match(q, e.title, e.venue, e.description) && match(city, e.city))
+      .map((e) => ({ ...e, promoted: !!e.promoted_until && e.promoted_until >= t }))
+      .sort((a, b) => (b.promoted - a.promoted) || (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+      .slice(0, 100);
+    if (!events.length) return json({ events: [] });
+    const ids = events.map((e) => e.id);
+    const { results: offers } = await env.DB.prepare(
+      `SELECT * FROM offers WHERE event_id IN (${ids.map(() => "?").join(",")})
+       ORDER BY price_from IS NULL, price_from ASC`
+    ).bind(...ids).all();
+    for (const e of events) e.offers = offers.filter((o) => o.event_id === e.id);
+    return json({ events });
+  }
+
+  if (path === "/api/events" && method === "POST") {
+    if (!admin) throw new HttpError(403, "Только для администратора");
+    const b = await body(request);
+    const ev = cleanEvent(b);
+    const offers = cleanOffers(b.offers);
+    const now = Date.now();
+    const row = await env.DB.prepare(
+      `INSERT INTO events (title, category, city, venue, date, image, description, promoted_until, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?) RETURNING id`
+    ).bind(ev.title, ev.category, ev.city, ev.venue, ev.date, ev.image, ev.description, ev.promoted_until, now).first();
+    await insertOffers(env, row.id, offers, now);
+    return json({ id: row.id }, 201);
+  }
+
+  let m = path.match(/^\/api\/events\/(\d+)$/);
+  if (m && method === "PUT") {
+    if (!admin) throw new HttpError(403, "Только для администратора");
+    const id = Number(m[1]);
+    const b = await body(request);
+    const ev = cleanEvent(b);
+    const offers = cleanOffers(b.offers);
+    const now = Date.now();
+    const r = await env.DB.prepare(
+      `UPDATE events SET title=?, category=?, city=?, venue=?, date=?, image=?, description=?, promoted_until=? WHERE id=?`
+    ).bind(ev.title, ev.category, ev.city, ev.venue, ev.date, ev.image, ev.description, ev.promoted_until, id).run();
+    if (!r.meta.changes) throw new HttpError(404, "Событие не найдено");
+    await env.DB.prepare("DELETE FROM offers WHERE event_id = ?").bind(id).run();
+    await insertOffers(env, id, offers, now);
+    return json({ ok: true });
+  }
+  if (m && method === "DELETE") {
+    if (!admin) throw new HttpError(403, "Только для администратора");
+    const id = Number(m[1]);
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM offers WHERE event_id = ?").bind(id),
+      env.DB.prepare("DELETE FROM events WHERE id = ?").bind(id),
+    ]);
+    return json({ ok: true });
+  }
+
+  m = path.match(/^\/api\/events\/(\d+)\/post$/);
+  if (m && method === "POST") {
+    if (!admin) throw new HttpError(403, "Только для администратора");
+    if (!env.CHANNEL_ID) throw new HttpError(400, "Не задан CHANNEL_ID (канал, куда бот публикует подборки)");
+    const ev = await env.DB.prepare("SELECT * FROM events WHERE id = ?").bind(Number(m[1])).first();
+    if (!ev) throw new HttpError(404, "Событие не найдено");
+    const { results: offers } = await env.DB.prepare(
+      "SELECT * FROM offers WHERE event_id = ? ORDER BY price_from IS NULL, price_from ASC").bind(ev.id).all();
+    const origin = url.origin;
+    const lines = [
+      `<b>${esc(ev.title)}</b>`,
+      esc([ev.date.split("-").reverse().join("."), ev.city, ev.venue].filter(Boolean).join(" · ")),
+      ev.description ? "\n" + esc(ev.description) : "",
+      "",
+      ...offers.map((o) => `• <a href="${esc(origin + "/api/go/" + o.id)}">${esc(o.seller)}</a>${o.price_from != null ? " — от " + o.price_from + " " + o.currency : ""}`),
+    ].filter((x, i) => x !== "" || i === 3);
+    const botUser = await tg(env, "getMe", {});
+    await tg(env, "sendMessage", {
+      chat_id: env.CHANNEL_ID, text: lines.join("\n"), parse_mode: "HTML", link_preview_options: { is_disabled: true },
+      reply_markup: { inline_keyboard: [[{ text: "Все билеты в BYO Tickets", url: `https://t.me/${botUser.username}?startapp=e${ev.id}` }]] },
+    });
+    return json({ ok: true });
+  }
+
+  // ---------- Продвижение в каналах ----------
+  if (path === "/api/promo" && method === "POST") {
+    if (!admin) throw new HttpError(403, "Только для администратора");
+    const b = await body(request);
+    const sent = b.kind === "digest" ? await postDigest(env) : await postPromo(env, b.pin !== false);
+    return json({ ok: true, sent });
+  }
+
+  // ---------- Оплата Stars ----------
+  if (path === "/api/pay" && method === "POST") {
+    if (!user) throw new HttpError(401, "Откройте приложение в Telegram");
+    const b = await body(request);
+    const item = await priceItem(env, String(b.item || ""), user, true);
+    const link = await tg(env, "createInvoiceLink", {
+      title: item.title, description: item.description,
+      payload: `${item.item}|${user.id}`, currency: "XTR",
+      prices: [{ label: item.title, amount: item.stars }],
+    });
+    return json({ link });
+  }
+
+  // ---------- Барахолка ----------
+  if (path === "/api/lots" && method === "GET") {
+    const q = (url.searchParams.get("q") || "").trim();
+    const city = (url.searchParams.get("city") || "").trim();
+    const mine = url.searchParams.get("mine") === "1";
+    const where = [];
+    const args = [];
+    if (mine) {
+      if (!user) throw new HttpError(401, "Откройте приложение в Telegram");
+      where.push("user_id = ?"); args.push(user.id);
+    } else {
+      where.push("status = 'active'");
+      where.push("(date = '' OR date >= ?)"); args.push(today());
+    }
+    const { results } = await env.DB.prepare(
+      `SELECT id, user_id, username, title, city, date, price, face, currency, qty, note, status, created_at,
+              boosted_until, highlight_until
+       FROM lots WHERE ${where.join(" AND ")}
+       ORDER BY (status = 'active' AND boosted_until > ${Date.now()}) DESC, created_at DESC LIMIT 1000`
+    ).bind(...args).all();
+    return json({ lots: results.filter((l) => match(q, l.title, l.note) && match(city, l.city)).slice(0, 200) });
+  }
+
+  if (path === "/api/lots" && method === "POST") {
+    if (!user) throw new HttpError(401, "Откройте приложение в Telegram, чтобы продать билет");
+    if (!user.username) throw new HttpError(400, "Задайте username в настройках Telegram: по нему покупатели вам напишут");
+    const b = await body(request);
+    const lot = cleanLot(b, env);
+    const cnt = await env.DB.prepare("SELECT COUNT(*) AS n FROM lots WHERE user_id = ? AND status = 'active'")
+      .bind(user.id).first();
+    if (cnt.n >= MAX_ACTIVE_LOTS) throw new HttpError(429, `Не больше ${MAX_ACTIVE_LOTS} активных лотов`);
+    const row = await env.DB.prepare(
+      `INSERT INTO lots (user_id, username, title, city, date, price, face, currency, qty, note, status, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?, 'active', ?) RETURNING id`
+    ).bind(user.id, user.username, lot.title, lot.city, lot.date, lot.price, lot.face, lot.currency, lot.qty, lot.note, Date.now()).first();
+    return json({ id: row.id }, 201);
+  }
+
+  m = path.match(/^\/api\/lots\/(\d+)$/);
+  if (m && (method === "PATCH" || method === "DELETE")) {
+    if (!user) throw new HttpError(401, "Откройте приложение в Telegram");
+    const id = Number(m[1]);
+    const lot = await env.DB.prepare("SELECT user_id FROM lots WHERE id = ?").bind(id).first();
+    if (!lot) throw new HttpError(404, "Лот не найден");
+    if (lot.user_id !== user.id && !admin) throw new HttpError(403, "Это не ваш лот");
+    if (method === "DELETE") {
+      await env.DB.prepare("DELETE FROM lots WHERE id = ?").bind(id).run();
+    } else {
+      const b = await body(request);
+      const status = b.status === "sold" ? "sold" : "active";
+      await env.DB.prepare("UPDATE lots SET status = ? WHERE id = ?").bind(status, id).run();
+    }
+    return json({ ok: true });
+  }
+
+  throw new HttpError(404, "Не найдено");
+}
+
+// ---------- Проверка данных ----------
+function cleanEvent(b) {
+  const ev = {
+    title: str(b.title, 120),
+    category: str(b.category, 20),
+    city: str(b.city, 60),
+    venue: str(b.venue, 120),
+    date: str(b.date, 10),
+    image: str(b.image, 500),
+    description: str(b.description, 1000),
+    promoted_until: str(b.promoted_until, 10),
+  };
+  if (ev.promoted_until && !isDate(ev.promoted_until)) throw new HttpError(400, "«Рекомендуем до»: дата ГГГГ-ММ-ДД");
+  if (!ev.title) throw new HttpError(400, "Укажите название события");
+  if (!CATEGORIES.some((c) => c.id === ev.category)) throw new HttpError(400, "Неизвестная категория");
+  if (!ev.city) throw new HttpError(400, "Укажите город");
+  if (!isDate(ev.date)) throw new HttpError(400, "Дата в формате ГГГГ-ММ-ДД");
+  if (ev.image && !isHttpUrl(ev.image)) throw new HttpError(400, "Картинка должна быть ссылкой https://");
+  return ev;
+}
+
+function cleanOffers(list) {
+  if (!Array.isArray(list)) return [];
+  return list.slice(0, 10).map((o) => {
+    const offer = {
+      seller: str(o.seller, 60),
+      url: str(o.url, 1000),
+      price_from: o.price_from === "" || o.price_from == null ? null : num(o.price_from),
+      currency: CURRENCIES.includes(o.currency) ? o.currency : "BYN",
+    };
+    if (!offer.seller || !isHttpUrl(offer.url)) throw new HttpError(400, "У каждого продавца нужны название и ссылка https://");
+    if (offer.price_from !== null && !(offer.price_from >= 0)) throw new HttpError(400, "Неверная цена у продавца");
+    return offer;
+  });
+}
+
+async function insertOffers(env, eventId, offers, now) {
+  if (!offers.length) return;
+  await env.DB.batch(offers.map((o) =>
+    env.DB.prepare("INSERT INTO offers (event_id, seller, url, price_from, currency, updated_at) VALUES (?,?,?,?,?,?)")
+      .bind(eventId, o.seller, o.url, o.price_from, o.currency, now)
+  ));
+}
+
+function cleanLot(b, env) {
+  const lot = {
+    title: str(b.title, 120),
+    city: str(b.city, 60),
+    date: str(b.date, 10),
+    price: num(b.price),
+    face: b.face === "" || b.face == null ? null : num(b.face),
+    currency: CURRENCIES.includes(b.currency) ? b.currency : "BYN",
+    qty: Math.round(num(b.qty || 1)),
+    note: str(b.note, 300),
+  };
+  if (!lot.title) throw new HttpError(400, "Напишите, на что билет. Например: «Билет на концерт Big Baby Tape»");
+  if (lot.date && !isDate(lot.date)) throw new HttpError(400, "Дата в формате ГГГГ-ММ-ДД");
+  if (!(lot.price > 0) || lot.price > 1e7) throw new HttpError(400, "Укажите цену");
+  if (!(lot.qty >= 1 && lot.qty <= 20)) throw new HttpError(400, "Количество от 1 до 20");
+  if (env.ALLOW_ABOVE_FACE !== "1") {
+    if (!(lot.face > 0)) throw new HttpError(400, "Укажите номинал: цену, за которую билет был куплен");
+    if (lot.price > lot.face) throw new HttpError(400, "Цена не может быть выше номинала");
+  }
+  return lot;
+}
+
+// ---------- Продвижение: подборка и рекламный пост ----------
+const promoChannels = (env) =>
+  String(env.PROMO_CHANNELS || env.CHANNEL_ID || "").split(",").map((x) => x.trim()).filter(Boolean);
+
+async function appLink(env) {
+  const me = await tg(env, "getMe", {});
+  return `https://t.me/${me.username}?startapp`;
+}
+
+// Подборка ближайших событий (2 недели), «Рекомендуем» первыми. Возвращает число каналов, куда ушло.
+async function postDigest(env) {
+  const chats = promoChannels(env);
+  if (!chats.length) throw new HttpError(400, "Не заданы PROMO_CHANNELS или CHANNEL_ID");
+  const from = today();
+  const to = new Date(Date.now() + 3 * 3600 * 1000 + 14 * DAY).toISOString().slice(0, 10);
+  const { results: events } = await env.DB.prepare(
+    `SELECT e.*, (SELECT MIN(price_from) FROM offers o WHERE o.event_id = e.id) AS min_price,
+            (SELECT currency FROM offers o WHERE o.event_id = e.id AND price_from IS NOT NULL ORDER BY price_from LIMIT 1) AS cur
+     FROM events e WHERE date >= ? AND date <= ?
+     ORDER BY (promoted_until >= ?) DESC, date ASC LIMIT 8`
+  ).bind(from, to, from).all();
+  if (!events.length) return 0;
+  const link = await appLink(env);
+  const text = [
+    "<b>Куда пойти в ближайшие две недели</b>",
+    "",
+    ...events.map((e) => `• <b>${esc(e.title)}</b> · ${e.date.slice(8)}.${e.date.slice(5, 7)} · ${esc(e.city)}` +
+      (e.min_price != null ? ` · от ${e.min_price} ${e.cur || ""}` : "")),
+    "",
+    "Цены у всех продавцов и билеты от людей в BYO Tickets 👇",
+  ].join("\n");
+  return sendAll(env, chats, { text, parse_mode: "HTML", link_preview_options: { is_disabled: true },
+    reply_markup: { inline_keyboard: [[{ text: "Открыть BYO Tickets", url: link }]] } }, false);
+}
+
+// Рекламный пост BYO Tickets (текст из PROMO_TEXT), по желанию с закреплением.
+async function postPromo(env, pin) {
+  const chats = promoChannels(env);
+  if (!chats.length) throw new HttpError(400, "Не заданы PROMO_CHANNELS или CHANNEL_ID");
+  const text = env.PROMO_TEXT ||
+    "<b>BYO Tickets</b>: билеты на концерты, форумы и хакатоны в Беларуси и России.\n\n" +
+    "• Сравниваем цены у продавцов и показываем, где дешевле\n" +
+    "• Барахолка: продай свой билет или купи у людей напрямую\n\nОткрывается прямо в Telegram 👇";
+  const link = await appLink(env);
+  return sendAll(env, chats, { text, parse_mode: "HTML",
+    reply_markup: { inline_keyboard: [[{ text: "Открыть BYO Tickets", url: link }]] } }, pin);
+}
+
+async function sendAll(env, chats, msg, pin) {
+  let sent = 0;
+  for (const chat_id of chats) {
+    try {
+      const m = await tg(env, "sendMessage", { chat_id, ...msg });
+      if (pin) await tg(env, "pinChatMessage", { chat_id, message_id: m.message_id, disable_notification: true });
+      sent++;
+    } catch (e) {
+      console.error("promo", chat_id, e.message);
+    }
+  }
+  return sent;
+}
+
+// ---------- Stars: товары, вебхук, настройка ----------
+async function ownedThemes(env, userId) {
+  const { results } = await env.DB.prepare("SELECT item FROM purchases WHERE user_id = ? AND item LIKE 'theme:%'")
+    .bind(userId).all();
+  return results.map((r) => r.item.slice(6));
+}
+
+// Проверяет товар и возвращает цену. item: theme:<id> | boost:<lotId> | highlight:<lotId>
+async function priceItem(env, item, user, strict) {
+  const [kind, arg] = item.split(":");
+  if (kind === "theme") {
+    const stars = PAID_THEMES[arg];
+    if (!stars) throw new HttpError(400, "Нет такой темы");
+    if (strict && (await ownedThemes(env, user.id)).includes(arg)) throw new HttpError(400, "Тема уже ваша");
+    return { item, stars, title: "Тема оформления", description: "Цветовая тема BYO Tickets навсегда" };
+  }
+  if (kind === "boost" || kind === "highlight") {
+    const lot = await env.DB.prepare("SELECT user_id, status, title FROM lots WHERE id = ?").bind(Number(arg)).first();
+    if (!lot) throw new HttpError(404, "Лот не найден");
+    if (lot.user_id !== user.id) throw new HttpError(403, "Это не ваш лот");
+    if (strict && lot.status !== "active") throw new HttpError(400, "Лот уже продан");
+    const p = kind === "boost" ? BOOST : HIGHLIGHT;
+    return {
+      item, stars: p.stars,
+      title: kind === "boost" ? "Поднять лот наверх" : "Выделить лот цветом",
+      description: `${lot.title.slice(0, 60)}: на ${p.days} дн.`,
+    };
+  }
+  throw new HttpError(400, "Неизвестный товар");
+}
+
+async function applyPurchase(env, item, userId) {
+  const [kind, arg] = item.split(":");
+  if (kind === "boost" || kind === "highlight") {
+    const p = kind === "boost" ? BOOST : HIGHLIGHT;
+    const col = kind === "boost" ? "boosted_until" : "highlight_until";
+    // продлеваем от текущего срока, если он ещё не истёк
+    await env.DB.prepare(`UPDATE lots SET ${col} = MAX(${col}, ?) + ? WHERE id = ?`)
+      .bind(Date.now(), p.days * DAY, Number(arg)).run();
+  }
+  // темы: достаточно записи в purchases
+}
+
+async function webhookSecret(env) {
+  const enc = new TextEncoder();
+  return hex(await hmac(enc.encode("byo-tickets-webhook"), enc.encode(env.BOT_TOKEN))).slice(0, 48);
+}
+
+async function webhook(request, env, url) {
+  if (!env.BOT_TOKEN || request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== (await webhookSecret(env)))
+    return new Response("forbidden", { status: 403 });
+  const u = await request.json();
+  try {
+    if (u.pre_checkout_query) {
+      const q = u.pre_checkout_query;
+      const [item, uid] = String(q.invoice_payload).split("|");
+      let error = "";
+      try {
+        if (Number(uid) !== q.from.id) throw new HttpError(400, "Счёт выписан на другого пользователя");
+        const p = await priceItem(env, item, q.from, true);
+        if (p.stars !== q.total_amount) throw new HttpError(400, "Цена изменилась, откройте счёт заново");
+      } catch (e) { error = e.message || "Ошибка"; }
+      await tg(env, "answerPreCheckoutQuery", error
+        ? { pre_checkout_query_id: q.id, ok: false, error_message: error }
+        : { pre_checkout_query_id: q.id, ok: true });
+    } else if (u.message && u.message.successful_payment) {
+      const sp = u.message.successful_payment;
+      const [item, uid] = String(sp.invoice_payload).split("|");
+      const r = await env.DB.prepare(
+        "INSERT OR IGNORE INTO purchases (user_id, item, stars, charge_id, created_at) VALUES (?,?,?,?,?)"
+      ).bind(Number(uid), item, sp.total_amount, sp.telegram_payment_charge_id, Date.now()).run();
+      if (r.meta.changes) await applyPurchase(env, item, Number(uid));
+      await tg(env, "sendMessage", { chat_id: u.message.chat.id, text: "Оплата прошла, спасибо! Вернитесь в BYO Tickets." });
+    } else if (u.message && typeof u.message.text === "string") {
+      const text = u.message.text;
+      if (text.startsWith("/paysupport")) {
+        await tg(env, "sendMessage", { chat_id: u.message.chat.id,
+          text: "Вопрос по оплате? Напишите сюда, что купили и что не так, администратор ответит." + (env.SUPPORT_CONTACT ? " Связь: " + env.SUPPORT_CONTACT : "") });
+      } else if (text.startsWith("/start")) {
+        await tg(env, "sendMessage", { chat_id: u.message.chat.id,
+          text: "BYO Tickets: билеты на концерты, форумы и хакатоны дешевле, плюс барахолка билетов от людей.",
+          reply_markup: { inline_keyboard: [[{ text: "Открыть BYO Tickets", web_app: { url: url.origin } }]] } });
+      }
+    }
+  } catch (e) {
+    console.error(e);
+  }
+  return new Response("ok");
+}
+
+async function setup(env, url) {
+  if (!env.BOT_TOKEN) return new Response("Добавьте секрет BOT_TOKEN и откройте /api/setup снова", { status: 400 });
+  await tg(env, "setWebhook", {
+    url: url.origin + "/api/tg/webhook", secret_token: await webhookSecret(env),
+    allowed_updates: ["message", "pre_checkout_query"],
+  });
+  await tg(env, "setChatMenuButton", { menu_button: { type: "web_app", text: "Билеты", web_app: { url: url.origin } } });
+  const me = await tg(env, "getMe", {});
+  return new Response(`✅ Готово: бот @${me.username} подключён, кнопка «Билеты» ведёт на ${url.origin}`, {
+    headers: { "content-type": "text/plain; charset=utf-8" } });
+}
+
+async function tg(env, method, payload) {
+  if (!env.BOT_TOKEN) throw new HttpError(400, "Не задан BOT_TOKEN");
+  let r;
+  try {
+    r = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+  } catch {
+    throw new HttpError(502, "Telegram недоступен, попробуйте ещё раз");
+  }
+  const d = await r.json();
+  if (!d.ok) throw new HttpError(502, "Telegram: " + (d.description || r.status));
+  return d.result;
+}
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+// ---------- Telegram initData ----------
+async function auth(request, env) {
+  const initData = request.headers.get("X-Init-Data");
+  if (!initData || !env.BOT_TOKEN) return null;
+  const params = new URLSearchParams(initData);
+  const hash = params.get("hash");
+  if (!hash) return null;
+  params.delete("hash");
+  const check = [...params.entries()].map(([k, v]) => `${k}=${v}`).sort().join("\n");
+  const enc = new TextEncoder();
+  const secret = await hmac(enc.encode("WebAppData"), enc.encode(env.BOT_TOKEN));
+  const sig = hex(await hmac(secret, enc.encode(check)));
+  if (!timingSafeEqual(sig, hash)) return null;
+  const authDate = Number(params.get("auth_date") || 0);
+  if (Date.now() / 1000 - authDate > INIT_DATA_TTL) return null;
+  try {
+    return JSON.parse(params.get("user") || "null");
+  } catch {
+    return null;
+  }
+}
+
+async function hmac(keyBytes, data) {
+  const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC", key, data));
+}
+const hex = (b) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+function timingSafeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let r = 0;
+  for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return r === 0;
+}
+
+// ---------- Утилиты ----------
+class HttpError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+const json = (data, status = 200) =>
+  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8" } });
+async function body(request) {
+  try { return await request.json(); } catch { throw new HttpError(400, "Неверный JSON"); }
+}
+const str = (v, max) => String(v ?? "").trim().slice(0, max);
+const num = (v) => Number(String(v ?? "").replace(",", "."));
+const norm = (v) => String(v || "").toLowerCase().replace(/ё/g, "е");
+const match = (needle, ...fields) => !needle || fields.some((f) => norm(f).includes(norm(needle)));
+const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
+const isHttpUrl = (s) => /^https:\/\/[^\s]+$/i.test(s);
+const adminIds = (env) => String(env.ADMIN_IDS || "").split(",").map((s) => Number(s.trim())).filter(Boolean);
+const today = () => new Date(Date.now() + 3 * 3600 * 1000).toISOString().slice(0, 10); // Минск/Москва, UTC+3

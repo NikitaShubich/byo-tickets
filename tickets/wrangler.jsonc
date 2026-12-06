@@ -1,0 +1,35 @@
+{
+  // BYO Tickets: Telegram mini-app (афиша + барахолка билетов). Отдельный воркер, сайт BYO не трогает.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "byo-tickets",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-11-17",
+  "observability": { "enabled": true },
+  // Подборка событий в каналы: каждый понедельник и четверг в 10:00 по Минску (07:00 UTC)
+  "triggers": { "crons": ["0 7 * * 1,4"] },
+  "assets": { "directory": "./public", "run_worker_first": ["/api/*"] },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "byo-tickets",
+      "database_id": "ef8008bd-7fc7-4371-9517-ac579e6adb09"
+    }
+  ],
+  "vars": {
+    // Telegram id администраторов через запятую: они добавляют события и удаляют любые лоты.
+    "ADMIN_IDS": "",
+    // "1" разрешает цену лота выше номинала. По умолчанию нельзя (закон РФ).
+    "ALLOW_ABOVE_FACE": "",
+    // Канал для подборок: CHANNEL_ID — @username или id канала (бот должен быть в нём админом),
+    // CHANNEL_URL — ссылка на канал для кнопки в профиле.
+    "CHANNEL_ID": "",
+    "CHANNEL_URL": "",
+    // Куда писать по вопросам оплаты (/paysupport), например @nikita
+    "SUPPORT_CONTACT": "",
+    // Каналы для автоподборки и рекламного поста через запятую (бот — админ в каждом),
+    // например "@byo_channel,@byo_tickets". Пусто = только CHANNEL_ID.
+    "PROMO_CHANNELS": ""
+    // PROMO_TEXT (необязательно): свой текст рекламного поста, HTML Telegram.
+  }
+  // Секрет BOT_TOKEN (токен бота, к которому привязан mini-app): npx wrangler secret put BOT_TOKEN
+}

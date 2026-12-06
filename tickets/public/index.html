@@ -1,0 +1,603 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BYO Tickets</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@700;900&family=Golos+Text:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#F3EFE6;--surface:#FFFFFF;--line:#DDD6C8;--line2:#C9C0AE;--ink:#141217;--muted:#5E5A63;--soft:#3E3A42;
+  --accent:#6B4BFF;--on-accent:#FFFFFF;--danger:#C62828;--r:18px;
+  --display:Rubik,"Arial Black",system-ui,sans-serif;--body:"Golos Text",-apple-system,"Segoe UI",Roboto,system-ui,sans-serif;color-scheme:light}
+[data-theme="coral"]{--bg:#0F1128;--surface:#1A1D3A;--line:#2C3058;--line2:#3E4370;--ink:#F3F2FA;--muted:#A3A6C4;--soft:#CFD1E6;--accent:#FF6B4A;--on-accent:#1A0B07;--danger:#FF8A80;color-scheme:dark}
+[data-theme="plum"]{--bg:#170F22;--surface:#241A33;--line:#382C4A;--line2:#4A3D5E;--ink:#F6F1FA;--muted:#B2A6C2;--soft:#D8CFE3;--accent:#FFD23F;--on-accent:#1E1405;--danger:#FF8A80;color-scheme:dark}
+[data-theme="blue"]{--bg:#0A1522;--surface:#122233;--line:#21364A;--line2:#2E4861;--ink:#EEF4FA;--muted:#93A7BC;--soft:#C7D4E2;--accent:#3AB2EC;--on-accent:#06131B;--danger:#FF8A80;color-scheme:dark}
+[data-theme="black-red"]{--bg:#0E0E10;--surface:#18181C;--line:#2A2A30;--line2:#3A3A42;--ink:#F4F4F5;--muted:#A1A1AA;--soft:#D4D4D8;--accent:#E5383B;--on-accent:#FFFFFF;--danger:#FF8A80;color-scheme:dark}
+[data-theme="black-gray"]{--bg:#0F0F10;--surface:#1A1A1C;--line:#2C2C30;--line2:#3D3D42;--ink:#F5F5F6;--muted:#9C9CA3;--soft:#D1D1D6;--accent:#C9CDD3;--on-accent:#0F0F10;--danger:#FF8A80;color-scheme:dark}
+[data-theme="white-pink"]{--bg:#FFFFFF;--surface:#FFF4F8;--line:#F4D7E2;--line2:#E9BFD0;--ink:#1A1418;--muted:#6B5B63;--soft:#3F3439;--accent:#C92A63;--on-accent:#FFFFFF;--danger:#B3261E;color-scheme:light}
+[data-theme="black-red"] .feat .meta,[data-theme="black-gray"] .feat .meta,[data-theme="white-pink"] .feat .meta,
+[data-theme="coral"] .feat .meta,[data-theme="plum"] .feat .meta,[data-theme="blue"] .feat .meta{color:color-mix(in srgb,var(--on-accent) 80%,transparent)}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 var(--body);-webkit-font-smoothing:antialiased;padding-bottom:calc(92px + env(safe-area-inset-bottom))}
+button,input,select,textarea{font:inherit;color:inherit}
+header{padding:16px 16px 0}
+.top{display:flex;justify-content:space-between;align-items:center}
+.brand{font:900 15px var(--display);letter-spacing:.06em;margin:0}
+.brand span,.hl{color:var(--accent)}
+.hero{margin:10px 0 0;font:900 40px/.95 var(--display);letter-spacing:-.03em;text-transform:uppercase}
+.tabs{display:flex;gap:20px;border-bottom:1.5px solid var(--line);margin-top:14px;position:sticky;top:0;background:var(--bg);z-index:5}
+.tabs button{border:0;background:none;padding:10px 0;font-weight:600;color:var(--muted);cursor:pointer;border-bottom:4px solid transparent;margin-bottom:-1.5px}
+.tabs button.on{color:var(--ink);font-weight:700;border-bottom-color:var(--accent)}
+.search{display:flex;gap:8px;margin-top:12px}
+.search input{flex:1;min-width:0}
+input,select,textarea{width:100%;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:11px 14px;outline:none}
+input::placeholder,textarea::placeholder{color:var(--muted)}
+input:focus,select:focus,textarea:focus{border-color:var(--accent)}
+.chips{display:flex;gap:6px;overflow-x:auto;padding:12px 16px 0;scrollbar-width:none}
+.chips.sub{padding-top:8px}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;border:1.5px solid var(--line2);background:transparent;border-radius:999px;padding:7px 12px;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}
+.chips.sub .chip{border-color:var(--line);color:var(--soft);font-weight:500}
+.chip.on,.chips.sub .chip.on{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:700}
+main{padding:4px 16px}
+h2.sec{margin:22px 0 6px;font:900 21px var(--display);text-transform:uppercase;letter-spacing:-.01em}
+.feat{background:var(--accent);color:var(--on-accent);border-radius:var(--r);padding:14px;margin-top:16px}
+.feat .k{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+.feat .t{font:900 30px/.95 var(--display);text-transform:uppercase;letter-spacing:-.02em;margin-top:6px;overflow-wrap:anywhere}
+.feat .d{font:900 36px/.9 var(--display);text-align:right;flex:none}
+.feat .d small{display:block;font-size:12px;font-weight:700}
+.feat .meta{color:rgba(255,255,255,.85)}
+.feat img{width:100%;aspect-ratio:16/8;object-fit:cover;border-radius:12px;margin-top:12px;display:block}
+.offers{background:var(--bg);color:var(--ink);border-radius:12px;margin-top:12px}
+.offer{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;padding:12px;border:0;border-bottom:1px solid var(--line);background:none;text-align:left;cursor:pointer;color:var(--muted);font-weight:500}
+.offer:last-child{border-bottom:0}
+.offer.best{color:var(--ink);font-weight:700}
+.offer .tag{font-size:11px;color:var(--accent);margin-left:4px;font-weight:700}
+.row-ev{display:flex;gap:14px;align-items:center;padding:12px 0;border-top:1px solid var(--line);cursor:pointer;width:100%;background:none;border-left:0;border-right:0;border-bottom:0;text-align:left}
+.row-ev .n{font:900 28px var(--display);width:44px;color:var(--accent);flex:none}
+.row-ev .i{flex:1;min-width:0}
+.row-ev .i b{display:block;font-weight:700}
+.row-ev .p{font-weight:700;white-space:nowrap}
+.row-ev.open{border-top-color:var(--accent)}
+.meta{color:var(--muted);font-size:13px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:14px;margin:10px 0}
+.lot{display:flex;gap:12px;align-items:flex-start}
+.lot .info{flex:1;min-width:0}
+.lot h3{margin:0;font-size:17px;line-height:1.25}
+.lot .p{font:900 24px var(--display);color:var(--accent);white-space:nowrap;text-align:right}
+.lot .face{font-size:12px;color:var(--muted);text-align:right}
+.lot-foot{display:flex;gap:8px;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
+.sold{opacity:.5}
+.btn{border:0;background:var(--accent);color:var(--on-accent);border-radius:10px;padding:9px 14px;font-weight:700;font-size:14px;cursor:pointer;white-space:nowrap}
+.btn.ghost{background:none;color:var(--accent);padding:9px 4px}
+.btn.danger{background:none;color:var(--danger);padding:9px 4px}
+.toggle{display:flex;gap:8px;align-items:center}
+.empty{text-align:center;color:var(--muted);padding:40px 12px}
+.disc{font-size:12px;color:var(--muted);margin:8px 0}
+.fab{position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:6;border:0;background:var(--accent);color:var(--on-accent);border-radius:14px;padding:16px;font:900 16px var(--display);text-transform:uppercase;letter-spacing:.02em;cursor:pointer;box-shadow:0 10px 30px -10px color-mix(in srgb,var(--accent) 55%,transparent)}
+.sheet{position:fixed;inset:0;z-index:20;background:rgba(20,18,23,.45);display:none;align-items:flex-end}
+.sheet.open{display:flex}
+.sheet .box{background:var(--bg);border-top:1px solid var(--line);width:100%;max-height:92vh;overflow:auto;border-radius:22px 22px 0 0;padding:20px 16px calc(18px + env(safe-area-inset-bottom))}
+.sheet h2{margin:0 0 8px;font:900 24px var(--display);text-transform:uppercase}
+label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.row3{display:grid;grid-template-columns:1.2fr 1fr .8fr;gap:8px}
+.hint{font-size:13px;color:var(--muted);margin-top:10px}
+.err{color:var(--danger);font-size:14px;margin-top:10px;min-height:1em}
+.actions{display:flex;gap:8px;margin-top:14px}
+.actions .btn{flex:1;padding:14px}
+.offer-edit{border:1px dashed var(--line2);border-radius:12px;padding:8px;margin-top:8px}
+.icon-btn{width:36px;height:36px;border-radius:50%;border:1.5px solid var(--line2);background:transparent;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none}
+.themes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:8px}
+.theme{border:2px solid var(--line);border-radius:16px;padding:10px;cursor:pointer;text-align:left;display:flex;flex-direction:column;gap:8px;font-size:14px;font-weight:600;background:var(--surface)}
+.theme.on{border-color:var(--accent)}
+.theme .lock{font-size:12px;font-weight:700;color:var(--muted)}
+.card.hl{border:2px solid var(--accent);background:color-mix(in srgb,var(--accent) 7%,var(--surface))}
+.badge{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;background:var(--accent);color:var(--on-accent);border-radius:6px;padding:2px 6px;vertical-align:2px;margin-right:6px}
+.promo-row{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.btn.small{padding:7px 10px;font-size:13px;background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--ink)}
+.sw{height:44px;border-radius:10px;display:flex;align-items:flex-end;padding:6px}
+.sw i{width:22px;height:22px;border-radius:50%;display:block}
+.who{font:900 22px var(--display);text-transform:uppercase;margin:0}
+.city{border:1.5px solid var(--line2);background:transparent;border-radius:999px;padding:5px 11px;font-size:13px;font-weight:600;width:auto;max-width:130px}
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <p class="brand">BYO / <span>TICKETS</span></p>
+    <div style="display:flex;gap:8px;align-items:center">
+      <input id="city" class="city" type="search" placeholder="Город" autocomplete="off" aria-label="Город">
+      <button class="icon-btn" id="profile-btn" aria-label="Профиль"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></button>
+    </div>
+  </div>
+  <h1 class="hero" id="hero">Куда пойти<br><span class="hl">дешевле</span></h1>
+</header>
+<nav class="tabs" role="tablist" style="padding:0 16px">
+  <button id="tab-events" class="on" role="tab">Найти билеты</button>
+  <button id="tab-lots" role="tab">Барахолка</button>
+</nav>
+<div style="padding:0 16px"><div class="search"><input id="q" type="search" placeholder="Артист, форум, хакатон…" autocomplete="off" aria-label="Поиск"></div></div>
+<div class="chips" id="chips"></div>
+<div class="chips sub" id="subchips"></div>
+<main id="list"></main>
+<button class="fab" id="fab" hidden></button>
+
+<!-- Профиль -->
+<div class="sheet" id="profile-sheet"><div class="box">
+  <h2>Профиль</h2>
+  <p class="who" id="p-name"></p>
+  <p class="meta" id="p-user" style="margin:4px 0 0"></p>
+  <div class="actions" style="margin-top:12px"><button class="btn" id="p-mylots">Мои лоты</button><button class="btn ghost" id="p-channel" hidden>Наш канал</button></div>
+  <div id="p-admin" hidden>
+    <label style="margin-top:18px">Продвижение в каналах (админ)</label>
+    <div class="actions" style="margin-top:6px;flex-wrap:wrap">
+      <button class="btn small" id="p-digest">Подборка сейчас</button>
+      <button class="btn small" id="p-promo">Рекламный пост + закрепить</button>
+    </div>
+    <p class="hint">Подборка уходит сама по понедельникам и четвергам в 10:00.</p>
+  </div>
+  <label style="margin-top:18px">Цветовая тема</label>
+  <div class="themes" id="themes"></div>
+  <div class="actions"><button class="btn ghost" data-close>Закрыть</button></div>
+</div></div>
+
+<!-- Продать билет -->
+<div class="sheet" id="lot-sheet"><div class="box">
+  <h2>Продать билет</h2>
+  <label for="l-title">Что продаёте</label>
+  <input id="l-title" maxlength="120" placeholder="Билет на концерт Big Baby Tape">
+  <div class="row">
+    <div><label for="l-city">Город</label><input id="l-city" maxlength="60" placeholder="Минск"></div>
+    <div><label for="l-date">Дата события</label><input id="l-date" type="date"></div>
+  </div>
+  <div class="row3">
+    <div><label for="l-price">Ваша цена</label><input id="l-price" type="number" inputmode="decimal" min="0" step="0.01"></div>
+    <div><label for="l-face">Номинал</label><input id="l-face" type="number" inputmode="decimal" min="0" step="0.01"></div>
+    <div><label for="l-cur">Валюта</label><select id="l-cur"></select></div>
+  </div>
+  <div class="row">
+    <div><label for="l-qty">Сколько билетов</label><input id="l-qty" type="number" min="1" max="20" value="1"></div>
+    <div></div>
+  </div>
+  <label for="l-note">Комментарий (сектор, ряд, как передадите)</label>
+  <textarea id="l-note" rows="2" maxlength="300"></textarea>
+  <p class="hint" id="l-hint"></p>
+  <p class="err" id="l-err"></p>
+  <div class="actions">
+    <button class="btn ghost" data-close>Отмена</button>
+    <button class="btn" id="l-save">Опубликовать</button>
+  </div>
+</div></div>
+
+<!-- Событие (админ) -->
+<div class="sheet" id="ev-sheet"><div class="box">
+  <h2 id="ev-h">Новое событие</h2>
+  <label for="e-title">Название</label><input id="e-title" maxlength="120">
+  <div class="row">
+    <div><label for="e-cat">Категория</label><select id="e-cat"></select></div>
+    <div><label for="e-date">Дата</label><input id="e-date" type="date"></div>
+  </div>
+  <div class="row">
+    <div><label for="e-city">Город</label><input id="e-city" maxlength="60"></div>
+    <div><label for="e-venue">Площадка</label><input id="e-venue" maxlength="120"></div>
+  </div>
+  <label for="e-promo">«Рекомендуем» до (платное размещение, необязательно)</label><input id="e-promo" type="date">
+  <label for="e-image">Картинка (ссылка https://, необязательно)</label><input id="e-image" maxlength="500">
+  <label for="e-desc">Описание</label><textarea id="e-desc" rows="2" maxlength="1000"></textarea>
+  <div class="lot-foot" style="border:0"><label style="margin:0">Где купить</label><button class="btn ghost" id="e-add-offer">+ продавец</button></div>
+  <div id="e-offers"></div>
+  <p class="err" id="e-err"></p>
+  <div class="actions">
+    <button class="btn danger" id="e-del" hidden>Удалить</button>
+    <button class="btn ghost" data-close>Отмена</button>
+    <button class="btn" id="e-save">Сохранить</button>
+  </div>
+</div></div>
+
+<script>
+(function () {
+  "use strict";
+  var tg = window.Telegram && Telegram.WebApp;
+  if (tg) { tg.ready(); tg.expand();  }
+  var initData = (tg && tg.initData) || "";
+  var cfg = { groups: [], categories: [], paidThemes: {}, ownedThemes: [], boost: {}, highlight: {}, currencies: ["BYN"], user: null, admin: false, allowAboveFace: false };
+  var state = { tab: "events", group: "", cat: "", mine: false, events: [] };
+  var $ = function (id) { return document.getElementById(id); };
+
+  function api(path, opts) {
+    opts = opts || {};
+    var headers = { "X-Init-Data": initData };
+    if (opts.body) headers["content-type"] = "application/json";
+    return fetch(path, { method: opts.method || "GET", headers: headers, body: opts.body ? JSON.stringify(opts.body) : undefined })
+      .then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (d) {
+          if (!r.ok) throw new Error(d.error || "Ошибка " + r.status);
+          return d;
+        });
+      });
+  }
+  function el(tag, attrs, kids) {
+    var n = document.createElement(tag);
+    for (var k in attrs || {}) {
+      if (k === "text") n.textContent = attrs[k];
+      else if (k === "class") n.className = attrs[k];
+      else if (k.slice(0, 2) === "on") n.addEventListener(k.slice(2), attrs[k]);
+      else n.setAttribute(k, attrs[k]);
+    }
+    (kids || []).forEach(function (c) { if (c) n.appendChild(typeof c === "string" ? document.createTextNode(c) : c); });
+    return n;
+  }
+  var SYM = { BYN: "Br", RUB: "₽", EUR: "€", USD: "$" };
+  function money(v, cur) {
+    if (v == null) return "";
+    var s = Number(v).toLocaleString("ru-RU", { maximumFractionDigits: 2 });
+    return cur === "EUR" || cur === "USD" ? SYM[cur] + s : s + " " + (SYM[cur] || cur);
+  }
+  function fmtDate(s) {
+    if (!s) return "";
+    var d = new Date(s + "T12:00:00");
+    return d.toLocaleDateString("ru-RU", { day: "numeric", month: "long", weekday: "short" });
+  }
+  function openLink(url) { if (tg && tg.openLink) tg.openLink(url); else window.open(url, "_blank", "noopener"); }
+  function openTg(username) {
+    var u = "https://t.me/" + encodeURIComponent(username);
+    if (tg && tg.openTelegramLink) tg.openTelegramLink(u); else window.open(u, "_blank", "noopener");
+  }
+  function haptic() { try { tg && tg.HapticFeedback && tg.HapticFeedback.selectionChanged(); } catch (e) {} }
+
+  // ---------- Вкладки и фильтры ----------
+  function setTab(t) {
+    state.tab = t; state.mine = false;
+    $("tab-events").classList.toggle("on", t === "events");
+    $("tab-lots").classList.toggle("on", t === "lots");
+    $("q").placeholder = t === "events" ? "Артист, форум, хакатон…" : "Что ищете…";
+    $("hero").innerHTML = t === "events" ? 'Куда пойти<br><span class="hl">дешевле</span>' : 'Билеты<br><span class="hl">от людей</span>';
+    renderChips(); renderFab(); load(); haptic();
+  }
+  function chip(text, on, click) { return el("button", { class: "chip" + (on ? " on" : ""), text: text, onclick: click }); }
+  function renderChips() {
+    var box = $("chips"), sub = $("subchips"); box.textContent = ""; sub.textContent = "";
+    if (state.tab === "events") {
+      [{ id: "", name: "Всё" }].concat(cfg.groups).forEach(function (g) {
+        box.appendChild(chip(g.name, state.group === g.id, function () { state.group = g.id; state.cat = ""; renderChips(); load(); haptic(); }));
+      });
+      if (state.group) {
+        sub.appendChild(chip("Все разделы", !state.cat, function () { state.cat = ""; renderChips(); load(); haptic(); }));
+        cfg.categories.filter(function (c) { return c.group === state.group; }).forEach(function (c) {
+          sub.appendChild(chip(c.name, state.cat === c.id, function () { state.cat = c.id; renderChips(); load(); haptic(); }));
+        });
+      }
+      sub.hidden = !state.group;
+    } else {
+      sub.hidden = true;
+      [["Все лоты", false], ["Мои лоты", true]].forEach(function (p) {
+        box.appendChild(chip(p[0], state.mine === p[1], function () {
+          if (p[1] && !cfg.user) return alertMsg("Откройте приложение в Telegram, чтобы видеть свои лоты");
+          state.mine = p[1]; renderChips(); load(); haptic();
+        }));
+      });
+    }
+  }
+  function renderFab() {
+    var fab = $("fab");
+    if (state.tab === "lots") { fab.hidden = false; fab.textContent = "Продать билет"; }
+    else if (cfg.admin) { fab.hidden = false; fab.textContent = "+ Добавить событие"; }
+    else fab.hidden = true;
+  }
+  function alertMsg(m) { if (tg && tg.showAlert) tg.showAlert(m); else alert(m); }
+
+  var timer;
+  function debounced() { clearTimeout(timer); timer = setTimeout(load, 250); }
+  $("q").addEventListener("input", debounced);
+  $("city").addEventListener("input", debounced);
+  $("tab-events").onclick = function () { setTab("events"); };
+  $("tab-lots").onclick = function () { setTab("lots"); };
+
+  var seq = 0;
+  function load() {
+    var my = ++seq;
+    var p = new URLSearchParams();
+    if ($("q").value.trim()) p.set("q", $("q").value.trim());
+    if ($("city").value.trim()) p.set("city", $("city").value.trim());
+    var path;
+    if (state.tab === "events") {
+      if (state.cat) p.set("cat", state.cat); else if (state.group) p.set("group", state.group);
+      path = "/api/events?" + p;
+    } else { if (state.mine) p.set("mine", "1"); path = "/api/lots?" + p; }
+    api(path).then(function (d) {
+      if (my !== seq) return;
+      if (state.tab === "events") { state.events = d.events; renderEvents(d.events); }
+      else renderLots(d.lots);
+    }).catch(function (e) { if (my === seq) showEmpty(e.message); });
+  }
+  function showEmpty(text) { var l = $("list"); l.textContent = ""; l.appendChild(el("p", { class: "empty", text: text })); }
+
+  // ---------- Найти билеты ----------
+  function catName(id) { var c = cfg.categories.filter(function (x) { return x.id === id; })[0]; return c ? c.name : ""; }
+  var MON = ["ЯНВ", "ФЕВ", "МАР", "АПР", "МАЯ", "ИЮН", "ИЮЛ", "АВГ", "СЕН", "ОКТ", "НОЯ", "ДЕК"];
+  function minPrice(e) { var o = e.offers.filter(function (x) { return x.price_from != null; })[0]; return o ? "от " + money(o.price_from, o.currency) : ""; }
+  function offersBox(e) {
+    var box = el("div", { class: "offers" });
+    e.offers.forEach(function (o, i) {
+      var best = i === 0 && o.price_from != null && e.offers.length > 1;
+      box.appendChild(el("button", { class: "offer" + (i === 0 ? " best" : ""), onclick: function () { openLink(location.origin + "/api/go/" + o.id); } }, [
+        el("span", {}, [o.seller, best ? el("span", { class: "tag", text: "ДЕШЕВЛЕ" }) : null]),
+        el("span", { text: (o.price_from != null ? money(o.price_from, o.currency) + " " : "") + "→" }),
+      ]));
+    });
+    if (!e.offers.length) box.appendChild(el("p", { class: "meta", style: "padding:12px;margin:0", text: "Ссылки скоро появятся" }));
+    return box;
+  }
+  function adminEdit(e) {
+    if (!cfg.admin) return null;
+    return el("div", { class: "toggle" }, [
+      el("button", { class: "btn ghost", text: "Изменить", onclick: function () { openEvent(e); } }),
+      el("button", { class: "btn ghost", text: "В канал", onclick: function () {
+        api("/api/events/" + e.id + "/post", { method: "POST" }).then(function () { alertMsg("Опубликовано в канале"); }).catch(function (x) { alertMsg(x.message); });
+      } }),
+      el("span", { class: "meta", text: "переходов: " + e.offers.reduce(function (n, o) { return n + (o.clicks || 0); }, 0) }),
+    ]);
+  }
+  function renderEvents(events) {
+    if (!events.length) return showEmpty("Пока ничего не нашли. Попробуйте другой запрос, раздел или город.");
+    var l = $("list"); l.textContent = "";
+    var f = events[0], d = new Date(f.date + "T12:00:00");
+    l.appendChild(el("article", { class: "feat" }, [
+      el("div", { style: "display:flex;justify-content:space-between;gap:12px;align-items:flex-start" }, [
+        el("div", { style: "min-width:0" }, [
+          el("div", { class: "k", text: (f.promoted ? "Рекомендуем" : "Ближайшее") + " · " + catName(f.category) }),
+          el("div", { class: "t", text: f.title }),
+          el("div", { class: "meta", style: "margin-top:6px", text: [f.city, f.venue].filter(Boolean).join(" · ") }),
+        ]),
+        el("div", { class: "d" }, [String(d.getDate()), el("small", { text: MON[d.getMonth()] })]),
+      ]),
+      f.image ? el("img", { src: f.image, alt: "", loading: "lazy" }) : null,
+      offersBox(f),
+      adminEdit(f),
+    ]));
+    var groups = {}, order = [];
+    events.slice(1).forEach(function (e) { if (!groups[e.category]) { groups[e.category] = []; order.push(e.category); } groups[e.category].push(e); });
+    order.forEach(function (cat) {
+      l.appendChild(el("h2", { class: "sec", text: catName(cat) }));
+      groups[cat].forEach(function (e) {
+        var dd = new Date(e.date + "T12:00:00");
+        var wrap = el("div", {});
+        var detail = el("div", { hidden: "" }, [
+          e.description ? el("p", { class: "meta", style: "margin:0 0 4px", text: e.description }) : null,
+          offersBox(e), adminEdit(e),
+        ]);
+        var row = el("button", { class: "row-ev", onclick: function () { detail.hidden = !detail.hidden; row.classList.toggle("open", !detail.hidden); haptic(); } }, [
+          el("span", { class: "n", text: String(dd.getDate()).padStart(2, "0") }),
+          el("span", { class: "i" }, [el("b", {}, [e.promoted ? el("span", { class: "badge", text: "Реклама" }) : null, e.title]),
+            el("span", { class: "meta", text: [MON[dd.getMonth()].toLowerCase(), e.city, e.venue].filter(Boolean).join(" · ") })]),
+          el("span", { class: "p", text: minPrice(e) }),
+        ]);
+        wrap.appendChild(row); wrap.appendChild(detail); l.appendChild(wrap);
+      });
+    });
+  }
+
+  // ---------- Барахолка ----------
+  function renderLots(lots) {
+    if (!lots.length) return showEmpty(state.mine ? "У вас пока нет лотов." : "Лотов пока нет. Продаёте билет? Нажмите кнопку внизу.");
+    var l = $("list"); l.textContent = "";
+    lots.forEach(function (x) {
+      var own = cfg.user && cfg.user.id === x.user_id;
+      var actions = [];
+      if (own || cfg.admin) {
+        if (own) actions.push(el("button", { class: "btn ghost", text: x.status === "sold" ? "В продажу" : "Продано",
+          onclick: function () { api("/api/lots/" + x.id, { method: "PATCH", body: { status: x.status === "sold" ? "active" : "sold" } }).then(load).catch(function (e) { alertMsg(e.message); }); } }));
+        actions.push(el("button", { class: "btn danger", text: "Удалить", onclick: function () { delLot(x.id); } }));
+      }
+      if (!own) actions.push(el("button", { class: "btn", text: "Написать", onclick: function () { openTg(x.username); } }));
+      var now = Date.now(), boosted = x.boosted_until > now, hl = x.highlight_until > now;
+      var promo = own && x.status === "active" && cfg.payments ? el("div", { class: "promo-row" }, [
+        el("button", { class: "btn small", text: (boosted ? "Продлить наверху" : "Поднять наверх") + " · " + cfg.boost.stars + " ⭐", onclick: function () { buy("boost:" + x.id); } }),
+        el("button", { class: "btn small", text: (hl ? "Продлить выделение" : "Выделить цветом") + " · " + cfg.highlight.stars + " ⭐", onclick: function () { buy("highlight:" + x.id); } }),
+      ]) : null;
+      l.appendChild(el("article", { class: "card" + (x.status === "sold" ? " sold" : "") + (hl && x.status === "active" ? " hl" : "") }, [
+        el("div", { class: "lot" }, [
+          el("div", { class: "info" }, [
+            el("h3", {}, [boosted && x.status === "active" ? el("span", { class: "badge", text: "Топ" }) : null, x.title]),
+            el("div", { class: "meta", style: "margin-top:3px", text: [fmtDate(x.date), x.city, x.qty > 1 ? x.qty + " шт." : ""].filter(Boolean).join(" · ") }),
+            x.note ? el("div", { class: "meta", text: x.note }) : null,
+          ]),
+          el("div", {}, [
+            el("div", { class: "p", text: money(x.price, x.currency) }),
+            x.face ? el("div", { class: "face", text: "номинал " + money(x.face, x.currency) }) : null,
+          ]),
+        ]),
+        el("div", { class: "lot-foot" }, [
+          el("span", { class: "meta", style: "font-size:14px;color:var(--soft)", text: own ? "Ваш лот" + (x.status === "sold" ? " · продано" : "") : "@" + x.username }),
+          el("div", { class: "toggle" }, actions),
+        ]),
+        promo,
+      ]));
+    });
+    l.appendChild(el("p", { class: "disc", text: "BYO не участвует в сделке: договаривайтесь с продавцом напрямую в Telegram. Не переводите деньги незнакомым без гарантий." }));
+  }
+  function delLot(id) {
+    var go = function () { api("/api/lots/" + id, { method: "DELETE" }).then(load).catch(function (e) { alertMsg(e.message); }); };
+    if (tg && tg.showConfirm) tg.showConfirm("Удалить лот?", function (ok) { if (ok) go(); }); else if (confirm("Удалить лот?")) go();
+  }
+
+  // ---------- Формы ----------
+  function openSheet(id) { $(id).classList.add("open"); }
+  function closeSheets() { document.querySelectorAll(".sheet").forEach(function (s) { s.classList.remove("open"); }); }
+  document.querySelectorAll("[data-close]").forEach(function (b) { b.onclick = closeSheets; });
+  document.querySelectorAll(".sheet").forEach(function (s) { s.addEventListener("click", function (e) { if (e.target === s) closeSheets(); }); });
+
+  $("fab").onclick = function () {
+    if (state.tab === "events") return openEvent(null);
+    if (!cfg.user) return alertMsg("Откройте BYO Tickets в Telegram, чтобы продать билет");
+    if (!cfg.user.username) return alertMsg("Задайте username в настройках Telegram: по нему покупатели вам напишут");
+    $("l-err").textContent = "";
+    openSheet("lot-sheet");
+  };
+  $("l-save").onclick = function () {
+    var b = this; b.disabled = true; $("l-err").textContent = "";
+    api("/api/lots", { method: "POST", body: {
+      title: $("l-title").value, city: $("l-city").value, date: $("l-date").value,
+      price: $("l-price").value, face: $("l-face").value, currency: $("l-cur").value,
+      qty: $("l-qty").value, note: $("l-note").value,
+    } }).then(function () {
+      ["l-title", "l-date", "l-price", "l-face", "l-note"].forEach(function (i) { $(i).value = ""; });
+      $("l-qty").value = 1; closeSheets(); state.mine = true; renderChips(); load();
+      try { tg && tg.HapticFeedback && tg.HapticFeedback.notificationOccurred("success"); } catch (e) {}
+    }).catch(function (e) { $("l-err").textContent = e.message; }).finally(function () { b.disabled = false; });
+  };
+
+  var editing = null;
+  function offerRow(o) {
+    o = o || {};
+    var cur = el("select", {});
+    cfg.currencies.forEach(function (c) { var op = el("option", { value: c, text: c }); if (c === (o.currency || "BYN")) op.selected = true; cur.appendChild(op); });
+    var row = el("div", { class: "offer-edit" }, [
+      el("div", { class: "row" }, [
+        el("input", { placeholder: "Продавец (Kassir, kvitki…)", value: o.seller || "", "data-k": "seller", maxlength: "60" }),
+        el("input", { placeholder: "Цена от", type: "number", step: "0.01", value: o.price_from != null ? o.price_from : "", "data-k": "price_from" }),
+      ]),
+      el("div", { class: "row", style: "margin-top:6px" }, [
+        el("input", { placeholder: "https://ссылка", value: o.url || "", "data-k": "url" }),
+        el("div", { class: "toggle" }, [cur, el("button", { class: "btn danger", text: "✕", onclick: function () { row.remove(); } })]),
+      ]),
+    ]);
+    cur.setAttribute("data-k", "currency");
+    return row;
+  }
+  $("e-add-offer").onclick = function () { $("e-offers").appendChild(offerRow()); };
+  function openEvent(e) {
+    editing = e;
+    $("ev-h").textContent = e ? "Изменить событие" : "Новое событие";
+    $("e-title").value = e ? e.title : ""; $("e-cat").value = e ? e.category : (state.cat || cfg.categories[0].id);
+    $("e-date").value = e ? e.date : ""; $("e-city").value = e ? e.city : ""; $("e-venue").value = e ? e.venue : "";
+    $("e-image").value = e ? e.image : ""; $("e-promo").value = e ? (e.promoted_until || "") : ""; $("e-desc").value = e ? e.description : "";
+    $("e-offers").textContent = "";
+    (e ? e.offers : [null]).forEach(function (o) { $("e-offers").appendChild(offerRow(o)); });
+    $("e-del").hidden = !e; $("e-err").textContent = "";
+    openSheet("ev-sheet");
+  }
+  $("e-save").onclick = function () {
+    var b = this; b.disabled = true; $("e-err").textContent = "";
+    var offers = [].map.call($("e-offers").children, function (row) {
+      var o = {}; row.querySelectorAll("[data-k]").forEach(function (i) { o[i.getAttribute("data-k")] = i.value.trim(); }); return o;
+    }).filter(function (o) { return o.seller || o.url; });
+    var body = { title: $("e-title").value, category: $("e-cat").value, date: $("e-date").value, city: $("e-city").value,
+      venue: $("e-venue").value, image: $("e-image").value, promoted_until: $("e-promo").value, description: $("e-desc").value, offers: offers };
+    api(editing ? "/api/events/" + editing.id : "/api/events", { method: editing ? "PUT" : "POST", body: body })
+      .then(function () { closeSheets(); load(); })
+      .catch(function (e) { $("e-err").textContent = e.message; })
+      .finally(function () { b.disabled = false; });
+  };
+  $("e-del").onclick = function () {
+    if (!editing) return;
+    var id = editing.id;
+    var go = function () { api("/api/events/" + id, { method: "DELETE" }).then(function () { closeSheets(); load(); }).catch(function (e) { $("e-err").textContent = e.message; }); };
+    if (tg && tg.showConfirm) tg.showConfirm("Удалить событие?", function (ok) { if (ok) go(); }); else if (confirm("Удалить событие?")) go();
+  };
+
+  // ---------- Профиль и темы ----------
+  var THEMES = [
+    { id: "cream", name: "Молочный", bg: "#F3EFE6", accent: "#6B4BFF", head: "#F3EFE6" },
+    { id: "coral", name: "Индиго", bg: "#0F1128", accent: "#FF6B4A", head: "#0F1128" },
+    { id: "plum", name: "Слива", bg: "#170F22", accent: "#FFD23F", head: "#170F22" },
+    { id: "blue", name: "Ночной синий", bg: "#0A1522", accent: "#3AB2EC", head: "#0A1522" },
+    { id: "black-red", name: "Чёрный и красный", bg: "#0E0E10", accent: "#E5383B", head: "#0E0E10", paid: true },
+    { id: "black-gray", name: "Чёрный и серый", bg: "#0F0F10", accent: "#C9CDD3", head: "#0F0F10", paid: true },
+    { id: "white-pink", name: "Белый и розовый", bg: "#FFFFFF", accent: "#C92A63", head: "#FFFFFF", paid: true },
+  ];
+  function owns(id) { var t = THEMES.filter(function (x) { return x.id === id; })[0]; return t && (!t.paid || (cfg.ownedThemes || []).indexOf(id) >= 0); }
+  var THEME_KEY = "byo_theme";
+  function applyTheme(id) {
+    var t = THEMES.filter(function (x) { return x.id === id; })[0] || THEMES[0];
+    if (t.id === "cream") document.documentElement.removeAttribute("data-theme");
+    else document.documentElement.setAttribute("data-theme", t.id);
+    try { tg && tg.setHeaderColor(t.head); tg && tg.setBackgroundColor(t.head); } catch (e) {}
+    state.theme = t.id;
+    var box = $("themes"); box.textContent = "";
+    THEMES.forEach(function (x) {
+      var locked = x.paid && !owns(x.id);
+      box.appendChild(el("button", { class: "theme" + (x.id === t.id ? " on" : ""), onclick: function () {
+        haptic();
+        if (locked) return buy("theme:" + x.id, function () { saveTheme(x.id); });
+        saveTheme(x.id);
+      } }, [
+        el("span", { class: "sw", style: "background:" + x.bg + ";border:1px solid var(--line)" }, [el("i", { style: "background:" + x.accent })]),
+        x.name,
+        locked ? el("span", { class: "lock", text: (cfg.paidThemes[x.id] || "") + " ⭐ открыть" }) : null,
+      ]));
+    });
+  }
+  function saveTheme(id) {
+    applyTheme(id);
+    try { localStorage.setItem(THEME_KEY, id); } catch (e) {}
+    try { tg && tg.CloudStorage && tg.CloudStorage.setItem(THEME_KEY, id); } catch (e) {}
+  }
+  try { applyTheme(localStorage.getItem(THEME_KEY) || "cream"); } catch (e) { applyTheme("cream"); }
+  try {
+    if (tg && tg.CloudStorage && tg.isVersionAtLeast && tg.isVersionAtLeast("6.9"))
+      tg.CloudStorage.getItem(THEME_KEY, function (err, v) { if (!err && v && v !== state.theme) applyTheme(v); });
+  } catch (e) {}
+  $("profile-btn").onclick = function () {
+    var u = cfg.user;
+    $("p-name").textContent = u ? (u.first_name || "Вы") : "Гость";
+    $("p-user").textContent = u ? (u.username ? "@" + u.username : "Задайте username в Telegram, чтобы продавать билеты") : "Откройте BYO Tickets в Telegram, чтобы продавать билеты";
+    $("p-mylots").hidden = !u;
+    $("p-admin").hidden = !cfg.admin;
+    openSheet("profile-sheet"); haptic();
+  };
+  $("p-mylots").onclick = function () { closeSheets(); setTab("lots"); state.mine = true; renderChips(); load(); };
+
+  // Покупка за Telegram Stars: счёт создаёт сервер, оплату подтверждает вебхук бота.
+  function buy(item, done) {
+    if (!cfg.user) return alertMsg("Откройте BYO Tickets в Telegram, чтобы оплатить звёздами");
+    if (!tg || !tg.openInvoice) return alertMsg("Обновите Telegram, чтобы оплатить звёздами");
+    api("/api/pay", { method: "POST", body: { item: item } }).then(function (d) {
+      tg.openInvoice(d.link, function (status) {
+        if (status !== "paid") return;
+        try { tg.HapticFeedback.notificationOccurred("success"); } catch (e) {}
+        var tries = 0;
+        (function refresh() { // вебхук может прийти на секунду позже
+          api("/api/config").then(function (c) {
+            cfg.ownedThemes = c.ownedThemes;
+            if (item.indexOf("theme:") === 0 && !owns(item.slice(6)) && ++tries < 6) return setTimeout(refresh, 1000);
+            if (done) done(); else load();
+            applyTheme(state.theme);
+          });
+        })();
+      });
+    }).catch(function (e) { alertMsg(e.message); });
+  }
+  function promo(kind) {
+    api("/api/promo", { method: "POST", body: { kind: kind, pin: true } })
+      .then(function (d) { alertMsg(d.sent ? "Отправлено в каналов: " + d.sent : "Ничего не отправлено: нет событий на 2 недели или бот не админ в канале"); })
+      .catch(function (e) { alertMsg(e.message); });
+  }
+  $("p-digest").onclick = function () { promo("digest"); };
+  $("p-promo").onclick = function () { promo("promo"); };
+  $("p-channel").onclick = function () { if (cfg.channelUrl) openTg(cfg.channelUrl.replace(/^https:\/\/t\.me\//, "")); };
+
+  // ---------- Старт ----------
+  api("/api/config").then(function (c) {
+    cfg = c;
+    if (!owns(state.theme)) saveTheme("cream"); else applyTheme(state.theme);
+    $("p-channel").hidden = !cfg.channelUrl;
+    cfg.currencies.forEach(function (x) { $("l-cur").appendChild(el("option", { value: x, text: x })); });
+    cfg.groups.forEach(function (g) {
+      var og = el("optgroup", { label: g.name });
+      cfg.categories.filter(function (x) { return x.group === g.id; }).forEach(function (x) { og.appendChild(el("option", { value: x.id, text: x.name })); });
+      $("e-cat").appendChild(og);
+    });
+    $("l-hint").textContent = cfg.allowAboveFace
+      ? "Покупатель напишет вам в Telegram. Деньги и билет передаёте напрямую, BYO в сделке не участвует."
+      : "Цена не выше номинала: в России перепродажа дороже номинала запрещена. Покупатель напишет вам в Telegram, BYO в сделке не участвует.";
+    if (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param === "sell") setTab("lots"); else { renderChips(); renderFab(); load(); }
+  }).catch(function (e) { showEmpty(e.message); });
+})();
+</script>
+</body>
+</html>
