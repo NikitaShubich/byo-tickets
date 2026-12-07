@@ -78,6 +78,17 @@ h2.sec{margin:22px 0 6px;font:900 21px var(--display);text-transform:uppercase;l
 .toggle{display:flex;gap:8px;align-items:center}
 .empty{text-align:center;color:var(--muted);padding:40px 12px}
 .disc{font-size:12px;color:var(--muted);margin:8px 0}
+.warn{border:2px solid var(--accent);border-radius:16px;padding:12px 14px;margin:0 0 12px;background:color-mix(in srgb,var(--accent) 8%,var(--surface));font-size:13px;line-height:1.45}
+.warn b{display:block;font:900 15px var(--display);text-transform:uppercase;margin-bottom:4px}
+.rate{background:none;border:0;padding:0;font:inherit;font-size:14px;color:var(--soft);cursor:pointer;text-align:left}
+.rate .st{color:var(--accent);font-weight:700}
+.stars{display:flex;gap:6px;margin:6px 0 10px}
+.stars button{font-size:28px;line-height:1;background:none;border:0;padding:0 2px;cursor:pointer;color:var(--line)}
+.stars button.on{color:var(--accent)}
+.rv{border-top:1px solid var(--line);padding:10px 0}
+.rv .meta{margin:0}
+.check{display:flex;gap:10px;align-items:flex-start;font-size:13px;margin:10px 0 4px;color:var(--soft)}
+.check input{width:20px;height:20px;flex:none;margin-top:1px}
 .fab{position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:6;border:0;background:var(--accent);color:var(--on-accent);border-radius:14px;padding:16px;font:900 16px var(--display);text-transform:uppercase;letter-spacing:.02em;cursor:pointer;box-shadow:0 10px 30px -10px color-mix(in srgb,var(--accent) 55%,transparent)}
 .sheet{position:fixed;inset:0;z-index:20;background:rgba(20,18,23,.45);display:none;align-items:flex-end}
 .sheet.open{display:flex}
@@ -117,7 +128,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
   main.events .feat{grid-column:1;grid-row:1 / span 50;position:sticky;top:64px}
   main.events>:not(.feat){grid-column:2}
   main.lots{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:0 16px}
-  main.lots .disc,main.lots .empty{grid-column:1 / -1}
+  main.lots .disc,main.lots .empty,main.lots .warn{grid-column:1 / -1}
   .fab{left:50%;right:auto;transform:translateX(-50%);width:420px}
   .sheet{align-items:center;justify-content:center}
   .sheet .box{max-width:560px;border-radius:22px;border:1px solid var(--line)}
@@ -186,11 +197,30 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
   <label for="l-note">Комментарий (сектор, ряд, как передадите)</label>
   <textarea id="l-note" rows="2" maxlength="300"></textarea>
   <p class="hint" id="l-hint"></p>
+  <label class="check"><input type="checkbox" id="l-agree"><span>Я продаю билет как физическое лицо и сам отвечаю за его подлинность и передачу покупателю. BYO Tickets не участвует в сделке.</span></label>
   <p class="err" id="l-err"></p>
   <div class="actions">
     <button class="btn ghost" data-close>Отмена</button>
     <button class="btn" id="l-save">Опубликовать</button>
   </div>
+</div></div>
+
+<!-- Продавец: рейтинг и отзывы -->
+<div class="sheet" id="seller-sheet"><div class="box">
+  <h2 id="s-name" style="text-transform:none">Продавец</h2>
+  <p class="meta" id="s-stat" style="margin:0 0 10px"></p>
+  <div class="actions" style="margin:0 0 6px"><button class="btn" id="s-write">Написать</button></div>
+  <div id="s-form" hidden>
+    <label style="margin-top:14px">Ваша оценка</label>
+    <div class="stars" id="s-stars"></div>
+    <textarea id="s-text" rows="2" maxlength="500" placeholder="Как прошла сделка? Билет настоящий, передал вовремя…"></textarea>
+    <p class="err" id="s-err"></p>
+    <div class="actions"><button class="btn" id="s-save">Оценить</button></div>
+  </div>
+  <p class="hint" id="s-hint"></p>
+  <div id="s-list"></div>
+  <p class="disc">Отзывы оставляют пользователи. BYO Tickets не проверяет продавцов и сделки.</p>
+  <div class="actions"><button class="btn ghost" data-close>Закрыть</button></div>
 </div></div>
 
 <!-- Событие (админ) -->
@@ -412,9 +442,23 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
   }
 
   // ---------- Барахолка ----------
+  function lotsWarning() {
+    return el("div", { class: "warn" }, [
+      el("b", { text: "Важно" }),
+      "BYO Tickets не продаёт билеты и не проверяет продавцов. Платформа не отвечает за достоверность объявлений и подлинность билетов. Продавец несёт ответственность лично, как физическое лицо. Смотрите рейтинг продавца, проверяйте билет у организатора и не переводите предоплату незнакомым людям.",
+    ]);
+  }
+  function rateLabel(x) {
+    return x.reviews ? [el("span", { class: "st", text: "★ " + Number(x.rating).toFixed(1) }), " (" + x.reviews + ")"] : ["новый продавец"];
+  }
   function renderLots(lots) {
-    if (!lots.length) return showEmpty(state.mine ? "У вас пока нет лотов." : "Лотов пока нет. Продаёте билет? Нажмите кнопку внизу.");
+    if (!lots.length) {
+      showEmpty(state.mine ? "У вас пока нет лотов." : "Лотов пока нет. Продаёте билет? Нажмите кнопку внизу.");
+      $("list").insertBefore(lotsWarning(), $("list").firstChild);
+      return;
+    }
     var l = $("list"); l.textContent = "";
+    l.appendChild(lotsWarning());
     lots.forEach(function (x) {
       var own = cfg.user && cfg.user.id === x.user_id;
       var actions = [];
@@ -442,13 +486,65 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
           ]),
         ]),
         el("div", { class: "lot-foot" }, [
-          el("span", { class: "meta", style: "font-size:14px;color:var(--soft)", text: own ? "Ваш лот" + (x.status === "sold" ? " · продано" : "") : "@" + x.username }),
+          own ? el("button", { class: "rate", onclick: function () { openSeller(x.user_id, x.username); } },
+                  ["Ваш лот" + (x.status === "sold" ? " · продано" : "") + " · "].concat(rateLabel(x)))
+              : el("button", { class: "rate", onclick: function () { openSeller(x.user_id, x.username); } },
+                  ["@" + x.username + " · "].concat(rateLabel(x))),
           el("div", { class: "toggle" }, actions),
         ]),
         promo,
       ]));
     });
-    l.appendChild(el("p", { class: "disc", text: "BYO не участвует в сделке: договаривайтесь с продавцом напрямую в Telegram. Не переводите деньги незнакомым без гарантий." }));
+    l.appendChild(el("p", { class: "disc", text: "BYO не участвует в сделке: договаривайтесь с продавцом напрямую в Telegram. Нажмите на продавца, чтобы увидеть отзывы или оценить его после сделки." }));
+  }
+
+  // ---------- Рейтинг продавца ----------
+  var seller = { id: 0, username: "", stars: 0 };
+  function paintStars() {
+    var box = $("s-stars"); box.textContent = "";
+    [1, 2, 3, 4, 5].forEach(function (n) {
+      box.appendChild(el("button", { class: n <= seller.stars ? "on" : "", text: "★", "aria-label": n + " из 5",
+        onclick: function () { seller.stars = n; paintStars(); } }));
+    });
+  }
+  function openSeller(id, username) {
+    seller = { id: id, username: username, stars: 0 };
+    $("s-name").textContent = "@" + username;
+    $("s-stat").textContent = "Загружаю…";
+    $("s-list").textContent = ""; $("s-err").textContent = ""; $("s-text").value = ""; $("s-hint").textContent = "";
+    var me = cfg.user && cfg.user.id === id;
+    $("s-write").hidden = me;
+    $("s-write").onclick = function () { openTg(username); };
+    $("s-form").hidden = me || !cfg.user;
+    if (!cfg.user) $("s-hint").textContent = "Оценить продавца можно в приложении в Telegram.";
+    paintStars();
+    openSheet("seller-sheet");
+    api("/api/sellers/" + id).then(function (d) {
+      $("s-stat").textContent = d.reviews
+        ? "★ " + Number(d.rating).toFixed(1) + " из 5 · " + d.reviews + " " + plural(d.reviews, "отзыв", "отзыва", "отзывов") + (d.sold ? " · продано лотов: " + d.sold : "")
+        : "Пока нет отзывов" + (d.sold ? " · продано лотов: " + d.sold : "");
+      if (d.mine) { seller.stars = d.mine.stars; $("s-text").value = d.mine.text || ""; paintStars(); $("s-save").textContent = "Изменить оценку"; }
+      else $("s-save").textContent = "Оценить";
+      d.list.forEach(function (r) {
+        $("s-list").appendChild(el("div", { class: "rv" }, [
+          el("div", {}, [el("span", { class: "st", style: "color:var(--accent);font-weight:700", text: "★".repeat(r.stars) + "☆".repeat(5 - r.stars) }),
+            el("span", { class: "meta", text: "  @" + r.author + " · " + new Date(r.created_at).toLocaleDateString("ru-RU") })]),
+          r.text ? el("div", { style: "font-size:14px;margin-top:4px", text: r.text }) : null,
+        ]));
+      });
+    }).catch(function (e) { $("s-stat").textContent = e.message; });
+  }
+  $("s-save").onclick = function () {
+    if (!seller.stars) { $("s-err").textContent = "Выберите от 1 до 5 звёзд"; return; }
+    var b = this; b.disabled = true; $("s-err").textContent = "";
+    api("/api/sellers/" + seller.id + "/reviews", { method: "POST", body: { stars: seller.stars, text: $("s-text").value } })
+      .then(function () { openSeller(seller.id, seller.username); if (state.tab === "lots") load(); })
+      .catch(function (e) { $("s-err").textContent = e.message; })
+      .finally(function () { b.disabled = false; });
+  };
+  function plural(n, one, few, many) {
+    var m10 = n % 10, m100 = n % 100;
+    return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20) ? few : many;
   }
   function delLot(id) {
     var go = function () { api("/api/lots/" + id, { method: "DELETE" }).then(load).catch(function (e) { alertMsg(e.message); }); };
@@ -469,11 +565,12 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
     openSheet("lot-sheet");
   };
   $("l-save").onclick = function () {
+    if (!$("l-agree").checked) { $("l-err").textContent = "Подтвердите, что продаёте билет как физическое лицо и отвечаете за него"; return; }
     var b = this; b.disabled = true; $("l-err").textContent = "";
     api("/api/lots", { method: "POST", body: {
       title: $("l-title").value, city: $("l-city").value, date: $("l-date").value,
       price: $("l-price").value, face: $("l-face").value, currency: $("l-cur").value,
-      qty: $("l-qty").value, note: $("l-note").value,
+      qty: $("l-qty").value, note: $("l-note").value, agree: true,
     } }).then(function () {
       ["l-title", "l-date", "l-price", "l-face", "l-note"].forEach(function (i) { $(i).value = ""; });
       $("l-qty").value = 1; closeSheets(); state.mine = true; renderChips(); load();
