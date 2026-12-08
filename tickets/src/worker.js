@@ -11,6 +11,7 @@ const GROUPS = [
   { id: "tech", name: "IT и хакатоны" },
   { id: "show", name: "Шоу и юмор" },
   { id: "sport", name: "Спорт и игры" },
+  { id: "cinema", name: "Кино" },
   { id: "culture", name: "Культура" },
   { id: "life", name: "Город и тусовки" },
 ];
@@ -34,6 +35,8 @@ const CATEGORIES = [
   { id: "esports", group: "sport", name: "Киберспорт" },
   { id: "sport", group: "sport", name: "Спорт и матчи" },
   { id: "fight", group: "sport", name: "Бои и MMA" },
+  { id: "movie", group: "cinema", name: "Премьеры в кино" },
+  { id: "filmfest", group: "cinema", name: "Кинофестивали и спецпоказы" },
   { id: "theatre", group: "culture", name: "Театр и мюзиклы" },
   { id: "expo", group: "culture", name: "Выставки" },
   { id: "lecture", group: "culture", name: "Лекции и мастер-классы" },
@@ -240,9 +243,11 @@ async function route(request, env, url) {
       where.push("(date = '' OR date >= ?)"); args.push(today());
     }
     const { results } = await env.DB.prepare(
-      `SELECT id, user_id, username, title, city, date, price, face, currency, qty, note, status, created_at,
-              boosted_until, highlight_until
-       FROM lots WHERE ${where.join(" AND ")}
+      `SELECT l.id, l.user_id, l.username, l.title, l.city, l.date, l.price, l.face, l.currency, l.qty, l.note,
+              l.status, l.created_at, l.boosted_until, l.highlight_until,
+              (SELECT ROUND(AVG(stars), 1) FROM reviews r WHERE r.seller_id = l.user_id) AS rating,
+              (SELECT COUNT(*) FROM reviews r WHERE r.seller_id = l.user_id) AS reviews
+       FROM lots l WHERE ${where.join(" AND ")}
        ORDER BY (status = 'active' AND boosted_until > ${Date.now()}) DESC, created_at DESC LIMIT 1000`
     ).bind(...args).all();
     return json({ lots: results.filter((l) => match(q, l.title, l.note) && match(city, l.city)).slice(0, 200) });
@@ -252,6 +257,7 @@ async function route(request, env, url) {
     if (!user) throw new HttpError(401, "Откройте приложение в Telegram, чтобы продать билет");
     if (!user.username) throw new HttpError(400, "Задайте username в настройках Telegram: по нему покупатели вам напишут");
     const b = await body(request);
+    if (b.agree !== true) throw new HttpError(400, "Подтвердите, что продаёте билет как физическое лицо и отвечаете за него");
     const lot = cleanLot(b, env);
     const cnt = await env.DB.prepare("SELECT COUNT(*) AS n FROM lots WHERE user_id = ? AND status = 'active'")
       .bind(user.id).first();
@@ -277,6 +283,66 @@ async function route(request, env, url) {
       const status = b.status === "sold" ? "sold" : "active";
       await env.DB.prepare("UPDATE lots SET status = ? WHERE id = ?").bind(status, id).run();
     }
+    return json({ ok: true });
+  }
+
+  // ---------- Рейтинг продавцов ----------
+  // Оценка 1–5 и короткий отзыв. Один отзыв от одного человека одному продавцу (можно изменить).
+  m = path.match(/^\/api\/sellers\/(\d+)$/);
+  if (m && method === "GET") {
+    const sid = Number(m[1]);
+    const stat = await env.DB.prepare(
+      "SELECT ROUND(AVG(stars), 1) AS rating, COUNT(*) AS reviews FROM reviews WHERE seller_id = ?"
+    ).bind(sid).first();
+    const { results: reviews } = await env.DB.prepare(
+      `SELECT id, author_id, author_username, stars, text, created_at FROM reviews
+       WHERE seller_id = ? ORDER BY created_at DESC LIMIT 50`
+    ).bind(sid).all();
+    const last = await env.DB.prepare(
+      "SELECT username FROM lots WHERE user_id = ? ORDER BY created_at DESC LIMIT 1"
+    ).bind(sid).first();
+    const deals = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM lots WHERE user_id = ? AND status = 'sold'"
+    ).bind(sid).first();
+    const mineReview = user ? reviews.find((r) => r.author_id === user.id) || null : null;
+    return json({
+      id: sid,
+      username: last ? last.username : "",
+      rating: stat.rating,
+      reviews: stat.reviews,
+      sold: deals.n,
+      list: reviews.map((r) => ({ id: r.id, author: r.author_username, stars: r.stars, text: r.text, created_at: r.created_at })),
+      mine: mineReview && { stars: mineReview.stars, text: mineReview.text },
+    });
+  }
+
+  m = path.match(/^\/api\/sellers\/(\d+)\/reviews$/);
+  if (m && method === "POST") {
+    if (!user) throw new HttpError(401, "Откройте приложение в Telegram, чтобы оценить продавца");
+    if (!user.username) throw new HttpError(400, "Задайте username в настройках Telegram, чтобы оставлять отзывы");
+    const sid = Number(m[1]);
+    if (sid === user.id) throw new HttpError(400, "Нельзя оценить самого себя");
+    const seller = await env.DB.prepare("SELECT 1 FROM lots WHERE user_id = ? LIMIT 1").bind(sid).first();
+    if (!seller) throw new HttpError(404, "Продавец не найден");
+    const b = await body(request);
+    const stars = Math.round(Number(b.stars));
+    if (!(stars >= 1 && stars <= 5)) throw new HttpError(400, "Оценка от 1 до 5");
+    const text = String(b.text || "").trim().slice(0, 500);
+    await env.DB.prepare(
+      `INSERT INTO reviews (seller_id, author_id, author_username, stars, text, created_at) VALUES (?,?,?,?,?,?)
+       ON CONFLICT(seller_id, author_id) DO UPDATE SET stars = excluded.stars, text = excluded.text,
+         author_username = excluded.author_username, created_at = excluded.created_at`
+    ).bind(sid, user.id, user.username, stars, text, Date.now()).run();
+    return json({ ok: true });
+  }
+
+  m = path.match(/^\/api\/reviews\/(\d+)$/);
+  if (m && method === "DELETE") {
+    if (!user) throw new HttpError(401, "Откройте приложение в Telegram");
+    const r = await env.DB.prepare("SELECT author_id FROM reviews WHERE id = ?").bind(Number(m[1])).first();
+    if (!r) throw new HttpError(404, "Отзыв не найден");
+    if (r.author_id !== user.id && !admin) throw new HttpError(403, "Это не ваш отзыв");
+    await env.DB.prepare("DELETE FROM reviews WHERE id = ?").bind(Number(m[1])).run();
     return json({ ok: true });
   }
 
@@ -574,9 +640,9 @@ async function body(request) {
 const str = (v, max) => String(v ?? "").trim().slice(0, max);
 const num = (v) => Number(String(v ?? "").replace(",", "."));
 const norm = (v) => String(v || "").toLowerCase().replace(/ё/g, "е");
-const match = (needle, ...fields) => !needle || fields.some((f) => norm(f).includes(norm(needle)));
 // Событие «Вся Россия» / «Вся Беларусь» (кино в прокате и т.п.) показываем при любом выбранном городе.
 const NATIONWIDE = /^вся /i;
+const match = (needle, ...fields) => !needle || fields.some((f) => norm(f).includes(norm(needle)));
 const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
 const isHttpUrl = (s) => /^https:\/\/[^\s]+$/i.test(s);
 const adminIds = (env) => String(env.ADMIN_IDS || "").split(",").map((s) => Number(s.trim())).filter(Boolean);
