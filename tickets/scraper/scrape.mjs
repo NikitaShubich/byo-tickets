@@ -42,26 +42,40 @@ function canonCity(c) {
 const isKnownCity = (c) => CITY_CANON.has(ckey(c));
 
 // ---------- HTTP с ограничением параллельности ----------
+// Защита от зависаний: общий дедлайн (после него новые запросы не идут, сбор сохраняет что успел),
+// короткий таймаут и «предохранитель» на сайт: после 12 ошибок подряд сайт пропускается до конца прогона.
+const DEADLINE = Date.now() + Number(args.deadline || 80) * 60e3;
+const TIMEOUT = Number(args.timeout || 15) * 1000;
 let active = 0; const queue = [];
-let requests = 0, failures = 0;
+let requests = 0, failures = 0, skipped = 0;
+const hosts = new Map(); // host -> {ok, fail, streak, ms}
 async function slot() {
   if (active < CONCURRENCY) { active++; return; }
   await new Promise((r) => queue.push(r)); active++;
 }
 function release() { active--; const n = queue.shift(); if (n) n(); }
-async function get(url, tries = 3) {
+async function get(url, tries = 2) {
+  const host = new URL(url).host;
+  const h = hosts.get(host) || hosts.set(host, { ok: 0, fail: 0, streak: 0, ms: 0 }).get(host);
+  if (Date.now() > DEADLINE || h.streak >= 12) { skipped++; return ""; }
   await slot();
   try {
     for (let i = 0; i < tries; i++) {
+      if (Date.now() > DEADLINE || h.streak >= 12) { skipped++; return ""; }
+      const t = Date.now();
       try {
         requests++;
-        const r = await fetch(url, { headers: { "user-agent": UA, "accept-language": "ru-RU,ru;q=0.9" }, signal: AbortSignal.timeout(30000), redirect: "follow" });
-        if (r.status === 404 || r.status === 410) return "";
+        const r = await fetch(url, { headers: { "user-agent": UA, "accept-language": "ru-RU,ru;q=0.9" }, signal: AbortSignal.timeout(TIMEOUT), redirect: "follow" });
+        if (r.status === 404 || r.status === 410) { h.ok++; h.streak = 0; h.ms += Date.now() - t; return ""; }
         if (!r.ok) throw new Error("HTTP " + r.status);
-        return await r.text();
+        const text = await r.text();
+        h.ok++; h.streak = 0; h.ms += Date.now() - t;
+        return text;
       } catch (e) {
-        if (i === tries - 1) { failures++; log("fail", url, e.message); return ""; }
-        await new Promise((r) => setTimeout(r, 1500 * (i + 1)));
+        h.fail++; h.streak++;
+        if (h.streak === 12) log("skip host after 12 errors in a row:", host, e.message);
+        if (i === tries - 1) { failures++; if (h.fail <= 5) log("fail", url, e.message); return ""; }
+        await new Promise((r) => setTimeout(r, 1000 * (i + 1)));
       }
     }
   } finally { release(); }
@@ -241,7 +255,7 @@ async function afisha() {
     await pmap(cities.slice(i, i + 4), async ([slug, name]) => {
       const n = await afishaCity(slug, name);
       done++;
-      if (done % 20 === 0 || n > 200) log(`afisha ${done}/${cities.length} ${name}: ${n}`);
+      if (done % 10 === 0) log(`afisha ${done}/${cities.length} ${name}: ${n}`);
     });
   }
 }
@@ -389,3 +403,5 @@ writeFileSync(OUT, JSON.stringify({ generated: new Date().toISOString(), today: 
 const byCat = {}; for (const e of list) byCat[e.category] = (byCat[e.category] || 0) + 1;
 log(`done in ${Math.round((Date.now() - t0) / 1000)}s: ${list.length} events, ${new Set(list.map((e) => e.city)).size} cities, ${requests} requests, ${failures} failed`);
 log(JSON.stringify(byCat));
+for (const [host, h] of hosts) log(`host ${host}: ok ${h.ok}, errors ${h.fail}, avg ${h.ok ? Math.round(h.ms / h.ok) : 0} ms`);
+if (skipped) log(`skipped ${skipped} requests (deadline or broken host)`);
