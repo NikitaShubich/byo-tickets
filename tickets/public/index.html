@@ -425,7 +425,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
     ]);
   }
   function renderEvents(events) {
-    if (!events.length) return showEmpty("Пока ничего не нашли. Попробуйте другой запрос, раздел или город.");
+    if (!events.length) return showEmpty($("city").value.trim() ? "Пока ничего не нашли. Попробуйте другой запрос, раздел или город." : "Выберите город вверху: покажем все события и цены у всех продавцов.");
     var l = $("list"); l.textContent = "";
     var f = events[0], d = new Date(f.date + "T12:00:00");
     l.appendChild(el("article", { class: "feat" }, [
@@ -455,7 +455,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
         var row = el("button", { class: "row-ev", onclick: function () { detail.hidden = !detail.hidden; row.classList.toggle("open", !detail.hidden); haptic(); } }, [
           el("span", { class: "n", text: String(dd.getDate()).padStart(2, "0") }),
           el("span", { class: "i" }, [el("b", {}, [e.promoted ? el("span", { class: "badge", text: "Реклама" }) : null, e.title]),
-            el("span", { class: "meta", text: [MON[dd.getMonth()].toLowerCase(), e.city, e.venue].filter(Boolean).join(" · ") })]),
+            el("span", { class: "meta", text: [(e.category === "movie" ? "в кино до " + dd.getDate() + " " : "") + MON[dd.getMonth()].toLowerCase(), e.city, e.venue, e.offers.length > 1 ? e.offers.length + " " + (e.category === "movie" ? "кинотеатр." : "продавц.") : ""].filter(Boolean).join(" · ") })]),
           el("span", { class: "p", text: minPrice(e) }),
         ]);
         wrap.appendChild(row); wrap.appendChild(detail); l.appendChild(wrap);

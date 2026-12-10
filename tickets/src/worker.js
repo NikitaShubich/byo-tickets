@@ -83,6 +83,18 @@ async function route(request, env, url) {
   if (path === "/api/setup" && method === "GET") return setup(env, url);
 
   // Переход к продавцу: считаем клик и уводим по (партнёрской) ссылке.
+  // Ссылка из автосбора: продавцы лежат в events.offers_json, /api/go/a/<событие>/<номер>
+  const ga = path.match(/^\/api\/go\/a\/(\d+)\/(\d+)$/);
+  if (ga) {
+    const ev = await env.DB.prepare("SELECT offers_json FROM events WHERE id = ?").bind(Number(ga[1])).first();
+    const o = ev && ev.offers_json ? JSON.parse(ev.offers_json)[Number(ga[2])] : null;
+    if (!o) throw new HttpError(404, "Ссылка не найдена");
+    await env.DB.prepare("UPDATE events SET clicks = clicks + 1 WHERE id = ?").bind(Number(ga[1])).run();
+    return Response.redirect(o.url, 302);
+  }
+  // Сборщик афиши (scraper/, GitHub Actions) присылает события сюда, вход по OIDC-токену GitHub.
+  if (path === "/api/ingest" && method === "POST") return ingest(request, env);
+  if (path === "/api/ingest/finish" && method === "POST") return ingestFinish(request, env);
   let go = path.match(/^\/api\/go\/(\d+)$/);
   if (go) {
     const o = await env.DB.prepare("SELECT url FROM offers WHERE id = ?").bind(Number(go[1])).first();
@@ -126,23 +138,39 @@ async function route(request, env, url) {
       const ids = CATEGORIES.filter((c) => c.group === group).map((c) => c.id);
       if (ids.length) { where.push(`category IN (${ids.map(() => "?").join(",")})`); args.push(...ids); }
     }
-    // Поиск по тексту делаем в JS: LIKE в SQLite не умеет без учёта регистра для кириллицы.
+    // Событий из автосбора десятки тысяч: город и текст фильтруем в SQL (city_key, search),
+    // ручные события (ext_key IS NULL) по-прежнему фильтруются в JS.
+    if (city) { where.push("(city_key = ? OR ext_key IS NULL)"); args.push(norm(city).trim()); }
+    if (q) { where.push("(ext_key IS NULL OR search LIKE ?)"); args.push("%" + norm(q).trim().slice(0, 20) + "%"); }
+    if (!city && !q) where.push("ext_key IS NULL");
     const { results: all } = await env.DB.prepare(
-      `SELECT * FROM events WHERE ${where.join(" AND ")} ORDER BY date ASC LIMIT 1000`
+      `SELECT id, title, category, city, venue, date, image, description, promoted_until, ext_key, offers_json, clicks
+       FROM events WHERE ${where.join(" AND ")} ORDER BY date ASC LIMIT 1500`
     ).bind(...args).all();
     const t = today();
     const events = all
-      .filter((e) => match(q, e.title, e.venue, e.description) && (match(city, e.city) || (city && nationwide(e.city)) || (!city && NATIONWIDE.test(e.city))))
+      .filter((e) => e.ext_key ? true : match(q, e.title, e.venue, e.description) && (match(city, e.city) || (city && nationwide(e.city)) || (!city && NATIONWIDE.test(e.city))))
       .map((e) => ({ ...e, promoted: !!e.promoted_until && e.promoted_until >= t }))
       .sort((a, b) => (b.promoted - a.promoted) || (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
-      .slice(0, 100);
+      .slice(0, 300);
     if (!events.length) return json({ events: [] });
-    const ids = events.map((e) => e.id);
-    const { results: offers } = await env.DB.prepare(
-      `SELECT * FROM offers WHERE event_id IN (${ids.map(() => "?").join(",")})
-       ORDER BY price_from IS NULL, price_from ASC`
-    ).bind(...ids).all();
-    for (const e of events) e.offers = offers.filter((o) => o.event_id === e.id);
+    const manual = events.filter((e) => !e.offers_json).map((e) => e.id);
+    const offers = [];
+    for (let i = 0; i < manual.length; i += 90) {
+      const ids = manual.slice(i, i + 90);
+      const { results } = await env.DB.prepare(
+        `SELECT * FROM offers WHERE event_id IN (${ids.map(() => "?").join(",")})
+         ORDER BY price_from IS NULL, price_from ASC`
+      ).bind(...ids).all();
+      offers.push(...results);
+    }
+    for (const e of events) {
+      if (e.offers_json) {
+        e.offers = JSON.parse(e.offers_json).map((o, i) => ({ id: `a/${e.id}/${i}`, event_id: e.id, seller: o.seller, url: o.url,
+          price_from: o.price, currency: o.currency, clicks: i === 0 ? e.clicks : 0 }));
+      } else e.offers = offers.filter((o) => o.event_id === e.id);
+      delete e.offers_json; delete e.ext_key;
+    }
     return json({ events });
   }
 
@@ -153,9 +181,9 @@ async function route(request, env, url) {
     const offers = cleanOffers(b.offers);
     const now = Date.now();
     const row = await env.DB.prepare(
-      `INSERT INTO events (title, category, city, venue, date, image, description, promoted_until, created_at)
-       VALUES (?,?,?,?,?,?,?,?,?) RETURNING id`
-    ).bind(ev.title, ev.category, ev.city, ev.venue, ev.date, ev.image, ev.description, ev.promoted_until, now).first();
+      `INSERT INTO events (title, category, city, venue, date, image, description, promoted_until, created_at, city_key)
+       VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id`
+    ).bind(ev.title, ev.category, ev.city, ev.venue, ev.date, ev.image, ev.description, ev.promoted_until, now, norm(ev.city).trim()).first();
     await insertOffers(env, row.id, offers, now);
     return json({ id: row.id }, 201);
   }
@@ -169,8 +197,10 @@ async function route(request, env, url) {
     const offers = cleanOffers(b.offers);
     const now = Date.now();
     const r = await env.DB.prepare(
-      `UPDATE events SET title=?, category=?, city=?, venue=?, date=?, image=?, description=?, promoted_until=? WHERE id=?`
-    ).bind(ev.title, ev.category, ev.city, ev.venue, ev.date, ev.image, ev.description, ev.promoted_until, id).run();
+      // Правка админом «забирает» событие у автосбора: дальше сборщик его не перезаписывает.
+      `UPDATE events SET title=?, category=?, city=?, venue=?, date=?, image=?, description=?, promoted_until=?,
+       city_key=?, ext_key=NULL, offers_json=NULL, hash=NULL WHERE id=?`
+    ).bind(ev.title, ev.category, ev.city, ev.venue, ev.date, ev.image, ev.description, ev.promoted_until, norm(ev.city).trim(), id).run();
     if (!r.meta.changes) throw new HttpError(404, "Событие не найдено");
     await env.DB.prepare("DELETE FROM offers WHERE event_id = ?").bind(id).run();
     await insertOffers(env, id, offers, now);
@@ -416,6 +446,90 @@ function cleanLot(b, env) {
     if (lot.price > lot.face) throw new HttpError(400, "Цена не может быть выше номинала");
   }
   return lot;
+}
+
+// ---------- Автосбор афиши: приём данных от сборщика (tickets/scraper, GitHub Actions) ----------
+// Сборщик идёт по сайтам билетов и шлёт события пачками. Вход без секретов: GitHub Actions выдаёт
+// OIDC-токен, мы проверяем подпись GitHub и что он выписан для main ветки нашего репозитория.
+const INGEST_REPO = "nikitashubich/byo";
+const INGEST_AUDIENCE = "byo-tickets";
+let jwksCache = null;
+async function verifyGithubOidc(request, env) {
+  const token = (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
+  const [h, p, sig] = token.split(".");
+  // Только для локальной проверки (wrangler dev + .dev.vars), в проде переменная не задана.
+  if (env.INGEST_TEST_TOKEN && token === env.INGEST_TEST_TOKEN) return {};
+  if (!h || !p || !sig) throw new HttpError(401, "Нет токена");
+  const dec = (x) => JSON.parse(new TextDecoder().decode(b64url(x)));
+  const header = dec(h), claims = dec(p);
+  if (header.alg !== "RS256") throw new HttpError(401, "alg");
+  if (!jwksCache || jwksCache.at < Date.now() - 3600e3) {
+    const r = await fetch("https://token.actions.githubusercontent.com/.well-known/jwks");
+    jwksCache = { at: Date.now(), keys: (await r.json()).keys || [] };
+  }
+  const jwk = jwksCache.keys.find((k) => k.kid === header.kid);
+  if (!jwk) throw new HttpError(401, "Неизвестный ключ");
+  const key = await crypto.subtle.importKey("jwk", { kty: jwk.kty, n: jwk.n, e: jwk.e, alg: "RS256", ext: true },
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+  const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, b64url(sig), new TextEncoder().encode(h + "." + p));
+  const now = Date.now() / 1000;
+  if (!ok || claims.iss !== "https://token.actions.githubusercontent.com" || claims.aud !== INGEST_AUDIENCE
+      || String(claims.repository || "").toLowerCase() !== INGEST_REPO || claims.ref !== "refs/heads/main"
+      || !(claims.exp > now) || !(claims.nbf === undefined || claims.nbf <= now + 60)) throw new HttpError(401, "Токен не подходит");
+  return claims;
+}
+function b64url(s) {
+  const b = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4));
+  return Uint8Array.from(b, (c) => c.charCodeAt(0));
+}
+
+async function ingest(request, env) {
+  await verifyGithubOidc(request, env);
+  const b = await body(request);
+  const list = Array.isArray(b.events) ? b.events.slice(0, 300) : [];
+  const cat = new Set(CATEGORIES.map((c) => c.id));
+  const rows = [];
+  for (const e of list) {
+    const ev = {
+      k: str(e.k, 40), title: str(e.title, 140), category: str(e.category, 20), city: str(e.city, 60), venue: str(e.venue, 120),
+      date: str(e.date, 10), image: /^https:\/\//.test(e.image || "") ? str(e.image, 500) : "", description: str(e.description, 300),
+      offers: (Array.isArray(e.offers) ? e.offers : []).slice(0, 60).map((o) => ({
+        seller: str(o.seller, 80), url: str(o.url, 1000), price: o.price == null || !(Number(o.price) >= 0) ? null : Number(o.price),
+        currency: CURRENCIES.includes(o.currency) ? o.currency : "RUB",
+      })).filter((o) => o.seller && isHttpUrl(o.url)),
+    };
+    if (!ev.k || !ev.title || !ev.city || !isDate(ev.date) || !cat.has(ev.category) || !ev.offers.length) continue;
+    const offersJson = JSON.stringify(ev.offers);
+    const hash = hex(new Uint8Array(await crypto.subtle.digest("SHA-1", new TextEncoder().encode(
+      [ev.title, ev.category, ev.city, ev.venue, ev.date, ev.image, ev.description, offersJson].join("\u0001"))))).slice(0, 16);
+    rows.push({ ...ev, offersJson, hash });
+  }
+  if (!rows.length) return json({ received: list.length, written: 0 });
+  // Что уже лежит в базе с тем же отпечатком, не трогаем: экономим записи D1.
+  const { results: have } = await env.DB.prepare(
+    "SELECT ext_key, hash FROM events WHERE ext_key IN (SELECT value FROM json_each(?))"
+  ).bind(JSON.stringify(rows.map((r) => r.k))).all();
+  const same = new Map(have.map((r) => [r.ext_key, r.hash]));
+  const now = Date.now();
+  const stmts = rows.filter((r) => same.get(r.k) !== r.hash).map((r) => env.DB.prepare(
+    `INSERT INTO events (ext_key, hash, title, category, city, city_key, search, venue, date, image, description, offers_json, created_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+     ON CONFLICT(ext_key) DO UPDATE SET hash=excluded.hash, title=excluded.title, category=excluded.category, city=excluded.city,
+       city_key=excluded.city_key, search=excluded.search, venue=excluded.venue, date=excluded.date, image=excluded.image,
+       description=excluded.description, offers_json=excluded.offers_json`
+  ).bind(r.k, r.hash, r.title, r.category, r.city, norm(r.city).trim(), norm(r.title + " " + r.venue), r.venue, r.date, r.image,
+    r.description, r.offersJson, now));
+  if (stmts.length) await env.DB.batch(stmts);
+  return json({ received: list.length, valid: rows.length, written: stmts.length });
+}
+
+// В конце прогона: убираем прошедшие события автосбора (ручные не трогаем).
+async function ingestFinish(request, env) {
+  await verifyGithubOidc(request, env);
+  const d = new Date(Date.now() + 3 * 3600e3 - 2 * DAY).toISOString().slice(0, 10);
+  const r = await env.DB.prepare("DELETE FROM events WHERE ext_key IS NOT NULL AND date < ?").bind(d).run();
+  const c = await env.DB.prepare("SELECT count(*) n, count(DISTINCT city_key) cities FROM events WHERE ext_key IS NOT NULL AND date >= ?").bind(today()).first();
+  return json({ deleted: r.meta.changes, events: c.n, cities: c.cities });
 }
 
 // ---------- Продвижение: подборка и рекламный пост ----------
