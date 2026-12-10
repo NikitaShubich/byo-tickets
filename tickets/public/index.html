@@ -355,7 +355,25 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
   var timer;
   function debounced() { clearTimeout(timer); timer = setTimeout(load, 250); }
   $("q").addEventListener("input", debounced);
-  $("city").addEventListener("input", debounced);
+  // Город: выбор из подсказок в WebView Telegram часто приходит только как change, поэтому слушаем всё
+  // и грузим сразу, без задержки. Город запоминаем.
+  var CITY_KEY = "byo_city";
+  function cityNow() { clearTimeout(timer); try { localStorage.setItem(CITY_KEY, $("city").value.trim()); } catch (e) {} load(); }
+  $("city").addEventListener("input", function () {
+    var v = $("city").value.trim();
+    if (!v || isKnownCity(v)) cityNow(); else debounced();
+  });
+  $("city").addEventListener("change", cityNow);
+  $("city").addEventListener("search", cityNow);
+  $("city").addEventListener("keydown", function (e) { if (e.key === "Enter") { $("city").blur(); cityNow(); } });
+  try { var savedCity = localStorage.getItem(CITY_KEY); if (savedCity) $("city").value = savedCity; } catch (e) {}
+  function cityCountry(v) {
+    var c = window.BYO_CITIES; if (!c || !v) return "";
+    v = v.toLowerCase().replace(/ё/g, "е");
+    var has = function (list) { return (list || []).some(function (x) { return x.toLowerCase().replace(/ё/g, "е") === v; }); };
+    return has(c.BY) ? "BY" : has(c.RU) ? "RU" : "";
+  }
+  function isKnownCity(v) { return !!cityCountry(v); }
   $("tab-events").onclick = function () { setTab("events"); };
   $("tab-lots").onclick = function () { setTab("lots"); };
 
@@ -364,7 +382,8 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
     var my = ++seq;
     var p = new URLSearchParams();
     if ($("q").value.trim()) p.set("q", $("q").value.trim());
-    if ($("city").value.trim()) p.set("city", $("city").value.trim());
+    var city = $("city").value.trim();
+    if (city) { p.set("city", city); var cc = cityCountry(city); if (cc) p.set("country", cc); }
     var path;
     if (state.tab === "events") {
       if (state.cat) p.set("cat", state.cat); else if (state.group) p.set("group", state.group);

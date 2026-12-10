@@ -116,6 +116,9 @@ async function route(request, env, url) {
     const cat = url.searchParams.get("cat") || "";
     const group = url.searchParams.get("group") || "";
     const city = (url.searchParams.get("city") || "").trim();
+    const country = url.searchParams.get("country") || "";
+    // «Вся Россия» / «Вся Беларусь»: показываем только при городе своей страны (или без города).
+    const nationwide = (c) => NATIONWIDE.test(c) && (!country || (country === "BY" ? /беларус/i : /росси/i).test(c));
     const where = ["date >= ?"];
     const args = [today()];
     if (cat) { where.push("category = ?"); args.push(cat); }
@@ -129,7 +132,7 @@ async function route(request, env, url) {
     ).bind(...args).all();
     const t = today();
     const events = all
-      .filter((e) => match(q, e.title, e.venue, e.description) && (match(city, e.city) || NATIONWIDE.test(e.city)))
+      .filter((e) => match(q, e.title, e.venue, e.description) && (match(city, e.city) || (city && nationwide(e.city)) || (!city && NATIONWIDE.test(e.city))))
       .map((e) => ({ ...e, promoted: !!e.promoted_until && e.promoted_until >= t }))
       .sort((a, b) => (b.promoted - a.promoted) || (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
       .slice(0, 100);
