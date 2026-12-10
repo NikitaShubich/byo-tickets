@@ -10,9 +10,16 @@ CREATE TABLE IF NOT EXISTS events (
   image       TEXT NOT NULL DEFAULT '',
   description TEXT NOT NULL DEFAULT '',
   promoted_until TEXT NOT NULL DEFAULT '',   -- «Рекомендуем» до этой даты (YYYY-MM-DD)
-  created_at  INTEGER NOT NULL
+  created_at  INTEGER NOT NULL,
+  ext_key     TEXT,                       -- ключ автосбора (scraper/); NULL = добавлено вручную
+  hash        TEXT,                       -- отпечаток данных автосбора
+  city_key    TEXT,                       -- город в нижнем регистре, ё -> е
+  search      TEXT,                       -- название + площадка в нижнем регистре
+  offers_json TEXT,                       -- продавцы автосбора [{seller,url,price,currency}]
+  clicks      INTEGER NOT NULL DEFAULT 0
 );
-CREATE INDEX IF NOT EXISTS events_date ON events(date);
+CREATE UNIQUE INDEX IF NOT EXISTS events_ext ON events(ext_key);
+CREATE INDEX IF NOT EXISTS events_city_date ON events(city_key, date);
 
 -- Где купить: продавец, цена «от», ссылка (партнёрская, если есть)
 CREATE TABLE IF NOT EXISTS offers (

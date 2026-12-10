@@ -1,0 +1,44 @@
+# BYO Tickets: каждый день собирает афишу по всем городам России и Беларуси
+# (tickets/scraper) и отправляет в воркер byo-tickets. Секреты не нужны: вход по OIDC-токену GitHub.
+name: Tickets scraper
+
+on:
+  schedule:
+    - cron: "17 1 * * *" # 04:17 по Минску/Москве
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Источники через запятую (afisha,kassir,ticketpro,bezkassira,afishame), пусто = все"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: tickets-scraper
+  cancel-in-progress: false
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    defaults:
+      run:
+        working-directory: tickets/scraper
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Сбор событий
+        run: node scrape.mjs --out events.json ${{ inputs.only && format('--only {0}', inputs.only) || '' }}
+      - name: Отправка в базу
+        run: node upload.mjs events.json https://byo-tickets.byo-bot.workers.dev
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: events
+          path: tickets/scraper/events.json
+          retention-days: 3

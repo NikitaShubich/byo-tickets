@@ -1,0 +1,391 @@
+// BYO Tickets: сборщик афиши. Обходит сайты билетов по всем городам России и Беларуси,
+// собирает события со ссылками и ценами и складывает одно событие = все продавцы/кинотеатры.
+// Без зависимостей, Node 20+.
+//
+//   node scrape.mjs --out events.json            все источники
+//   node scrape.mjs --only afisha --cities 5     проба: 5 городов Афиши
+//
+// Источники (у каждого своя функция ниже): Афиша.ру (все города РФ, концерты/театр/стендап/
+// детям/выставки + кино по кинотеатрам), Кассир.ру (крупные города), Тикетпро, BezKassira,
+// afisha.me (кино Минска по кинотеатрам).
+import { writeFileSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+
+const args = Object.fromEntries(process.argv.slice(2).reduce((a, x, i, all) => {
+  if (x.startsWith("--")) a.push([x.slice(2), all[i + 1] && !all[i + 1].startsWith("--") ? all[i + 1] : "1"]);
+  return a;
+}, []));
+const OUT = args.out || "events.json";
+const ONLY = args.only ? args.only.split(",") : null;
+const MAX_CITIES = Number(args.cities || 0);
+const MAX_FILMS = Number(args.films || 30);
+const CONCURRENCY = Number(args.concurrency || 8);
+const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+
+const TODAY = new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10); // Минск/Москва
+const log = (...a) => console.error(new Date().toISOString().slice(11, 19), ...a);
+
+// ---------- Города: приводим к написанию из public/cities.js ----------
+const CITIES = (() => {
+  const s = readFileSync(new URL("../public/cities.js", import.meta.url), "utf8");
+  return JSON.parse(s.slice(s.indexOf("{"), s.lastIndexOf("}") + 1));
+})();
+const ckey = (c) => String(c || "").toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ").trim();
+const CITY_CANON = new Map();
+for (const cc of ["BY", "RU"]) for (const c of CITIES[cc]) if (!CITY_CANON.has(ckey(c))) CITY_CANON.set(ckey(c), c);
+const CITY_ALIAS = { "могилев": "Могилёв", "санкт петербург": "Санкт-Петербург", "спб": "Санкт-Петербург" };
+function canonCity(c) {
+  c = String(c || "").replace(/^(г\.|город)\s*/i, "").replace(/\s*\(.*\)\s*$/, "").trim();
+  const k = ckey(c);
+  return CITY_ALIAS[k] || CITY_CANON.get(k) || c;
+}
+const isKnownCity = (c) => CITY_CANON.has(ckey(c));
+
+// ---------- HTTP с ограничением параллельности ----------
+let active = 0; const queue = [];
+let requests = 0, failures = 0;
+async function slot() {
+  if (active < CONCURRENCY) { active++; return; }
+  await new Promise((r) => queue.push(r)); active++;
+}
+function release() { active--; const n = queue.shift(); if (n) n(); }
+async function get(url, tries = 3) {
+  await slot();
+  try {
+    for (let i = 0; i < tries; i++) {
+      try {
+        requests++;
+        const r = await fetch(url, { headers: { "user-agent": UA, "accept-language": "ru-RU,ru;q=0.9" }, signal: AbortSignal.timeout(30000), redirect: "follow" });
+        if (r.status === 404 || r.status === 410) return "";
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return await r.text();
+      } catch (e) {
+        if (i === tries - 1) { failures++; log("fail", url, e.message); return ""; }
+        await new Promise((r) => setTimeout(r, 1500 * (i + 1)));
+      }
+    }
+  } finally { release(); }
+}
+const pmap = (list, fn) => Promise.all(list.map(fn));
+
+// ---------- Разбор ----------
+const decode = (s) => String(s || "")
+  .replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&laquo;/g, "«").replace(/&raquo;/g, "»")
+  .replace(/&ndash;/g, "–").replace(/&mdash;/g, "—").replace(/&nbsp;/g, " ").replace(/&bull;/g, "•").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+  .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n));
+const clean = (s, n = 300) => decode(decode(s)).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
+
+function jsonLdEvents(html) {
+  const out = [];
+  const walk = (o) => {
+    if (Array.isArray(o)) return o.forEach(walk);
+    if (!o || typeof o !== "object") return;
+    const t = [].concat(o["@type"] || []).join(",");
+    if (/Event\b/.test(t) && o.name) out.push(o);
+    for (const v of Object.values(o)) if (v && typeof v === "object") walk(v);
+  };
+  for (const m of html.matchAll(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/g)) {
+    try { walk(JSON.parse(m[1])); } catch {}
+  }
+  return out;
+}
+const ldImage = (e) => { const i = [].concat(e.image || [])[0]; return typeof i === "string" ? i : i?.contentUrl || i?.url || ""; };
+const ldPrice = (e) => {
+  const o = [].concat(e.offers || []);
+  const ps = o.map((x) => Number(x.price ?? x.lowPrice)).filter((x) => x > 0);
+  return ps.length ? Math.min(...ps) : null;
+};
+const day = (s) => String(s || "").slice(0, 10);
+function pickDate(start, end) {
+  const s = day(start), e = day(end);
+  if (s >= TODAY) return s;
+  if (e && e >= TODAY) return e; // идёт сейчас (выставки, спектакли сериями)
+  return "";
+}
+// Кино: дата = конец текущей кинонедели (среда), фильм виден до неё и обновляется раз в неделю.
+function cinemaWeekEnd() {
+  const d = new Date(TODAY + "T12:00:00Z");
+  const add = (3 - d.getUTCDay() + 7) % 7; // 3 = среда
+  d.setUTCDate(d.getUTCDate() + add);
+  return d.toISOString().slice(0, 10);
+}
+const FILM_DATE = cinemaWeekEnd();
+
+// ---------- Разделы ----------
+function classify(title, hint = "", desc = "", venue = "") {
+  const t = (title + " " + hint).toLowerCase();
+  const d = desc.toLowerCase();
+  const has = (re) => re.test(t);
+  if (hint === "movie") return "movie";
+  if (has(/\b(ufc|mma|bfc|aca|hardcore|бои\b|боёв|боев|турнир по (боям|боксу|смешанн)|бокс|кикбоксинг|муай|fight|поп-?мма|top dog|наше дело)/)) return "fight";
+  if (has(/хакатон|hackathon/)) return "hackathon";
+  if (has(/киберспорт|cs ?2|dota|esports|кибертурнир/)) return "esports";
+  if (has(/\b(ai|ии)\b|нейросет|искусственн(ый|ого) интеллект|chatgpt|gpt/)) return "ai";
+  if (has(/крипт|блокчейн|web3|биткоин/)) return "crypto";
+  if (has(/инвест|финанс|трейдинг|бирж|фондов/)) return "finance";
+  if (has(/маркетинг|smm|продвижен|таргет/)) return "marketing";
+  if (has(/стартап|питч|startup|венчур/)) return "startup";
+  if (has(/\bit\b|айти|разработчик|devops|программир|python|java|frontend|backend|digital-конфер|ит-конфер|it-конфер/)) return "it";
+  if (has(/бизнес|предпринимат|форум|конференц|саммит|выставк.{0,20}(франшиз|бизнес)/) || /^(biznes|conference|forum|practicum|business)/.test(hint)) return "business";
+  if (has(/стендап|stand ?up|stand-up|открытый микрофон|импровизац|comedy|камеди|юмор/) || hint === "standup") return "standup";
+  if (has(/футбол|хоккей|баскетбол|волейбол|гандбол|матч|чемпионат|кубок|теннис|биатлон|фигурн|лига|спорт/) || hint === "sport") return "sport";
+  if (hint === "kids" || has(/детск|для детей|ёлк|елк|дед мороз|новогоднее представлен|кукольн|сказк|мульт/)) return "kids";
+  if (hint === "expo" || has(/выставк|экспозиц|музей|галере/)) return "expo";
+  if (has(/лекци|мастер-класс|воркшоп|семинар|тренинг/)) return "lecture";
+  if (hint === "theatre" || has(/спектакл|театр|балет|опера|мюзикл|оперетт|постановк|драма|комедия/)) return "theatre";
+  if (has(/фестивал|fest\b|фест\b/)) return "fest";
+  if (has(/вечеринк|party|dj\b|диджей|техно|house|rave/)) return "party";
+  if (has(/шоу|show|цирк|иллюзион|лазерн/)) return "show";
+  if (has(/гастро|маркет|ярмарк|фуд|food|дегустац/)) return "food";
+  if (has(/рэп|rap|хип-?хоп|hip-?hop|трэп|баста|моргенштерн|мияги|скриптонит|pharaoh|макс корж|big baby tape|kizaru|oxxxymiron|гуф|каста|егор крид|тимати|jony|hammali|navai|miyagi|andy panda|instasamka|мэйби бэйби|bushido zho|og buda|платина|mayot|toxi\$|элджей|feduk|federico|lida\b|клава кока|ramil|xcho/)) return "rap";
+  if (has(/рок|rock|метал|metal|панк|punk|король и шут|ария|кипелов|алиса|кино\b|сплин|би-2|чайф|пикник|агата кристи|мумий тролль|nautilus|наутилус|lumen|люмен|stigmata|кукрыникс|звери|three days grace|nirvana|queen|grunge|tribute|трибьют|симфоническ.{0,10}рок/)) return "rock";
+  if (has(/электрон|electro|edm|trance|синтвейв|synthwave/)) return "electro";
+  if (/драматическ|театр(?! эстрад)|кукол/i.test(venue) && !/концерт/.test(t)) return "theatre";
+  if (/цирк/i.test(venue)) return "show";
+  return "pop";
+}
+const SECTION_HINT = { concerts: "", theatre: "theatre", standup: "standup", kids: "kids", exhibitions: "expo" };
+
+// ---------- Сборка: одно событие = все продавцы ----------
+const events = new Map();
+const normTitle = (s) => ckey(s).replace(/^(билеты на|концерт|концерт группы|шоу|спектакль|фильм)\s+/, "").replace(/[«»"'`.,:;!?()\[\]–—-]/g, " ").replace(/\s+/g, " ").trim();
+function add(ev, offer) {
+  if (!ev.title || !ev.city || !ev.date || !offer.url) return;
+  ev.city = canonCity(ev.city);
+  const key = [normTitle(ev.title), ckey(ev.city), ev.category === "movie" ? "film" : ev.date].join("|");
+  let e = events.get(key);
+  if (!e) {
+    e = { k: createHash("sha1").update(key).digest("hex").slice(0, 20), title: clean(ev.title, 140), category: ev.category, city: ev.city,
+      venue: clean(ev.venue, 120), date: ev.date, image: ev.image || "", description: clean(ev.description || "", 300), offers: [] };
+    events.set(key, e);
+  } else {
+    if (!e.image && ev.image) e.image = ev.image;
+    if (!e.description && ev.description) e.description = clean(ev.description, 300);
+    if (!e.venue && ev.venue) e.venue = clean(ev.venue, 120);
+  }
+  const price = offer.price > 0 ? Math.round(offer.price * 100) / 100 : null;
+  const seller = clean(offer.seller, 80);
+  const same = e.offers.find((o) => o.url === offer.url || o.seller === seller);
+  if (same) { if (price != null && (same.price == null || price < same.price)) same.price = price; return; }
+  e.offers.push({ seller, url: offer.url, price, currency: offer.currency });
+}
+
+// ---------- Афиша.ру ----------
+async function afishaCities() {
+  const html = await get("https://www.afisha.ru/");
+  const seo = html.slice(html.indexOf('data-test="SEO"'));
+  const list = [["msk", "Москва"], ["spb", "Санкт-Петербург"]];
+  for (const m of seo.matchAll(/<a href="\/([a-z0-9_-]+)\/">([^<]{2,40})<\/a>/g)) list.push([m[1], decode(m[2])]);
+  const seen = new Set();
+  const out = list.filter(([s]) => !seen.has(s) && seen.add(s));
+  // Сначала крупные города (порядок из cities.js = по населению)
+  const rank = (n) => { const i = CITIES.RU.findIndex((c) => ckey(c) === ckey(n.replace(/\s*\(.*\)$/, ""))); return i < 0 ? 1e6 : i; };
+  return out.sort((a, b) => rank(a[1]) - rank(b[1]));
+}
+
+async function afishaCity(slug, cityName) {
+  const city = canonCity(cityName);
+  let n = 0;
+  await pmap(Object.keys(SECTION_HINT), async (sec) => {
+    const html = await get(`https://www.afisha.ru/${slug}/${sec}/`);
+    for (const e of jsonLdEvents(html)) {
+      const date = pickDate(e.startDate, e.endDate);
+      if (!date || !e.url) continue;
+      const type = [].concat(e["@type"]).join(",");
+      const hint = SECTION_HINT[sec] || (/Comedy/.test(type) ? "standup" : /Sports/.test(type) ? "sport" : /Children/.test(type) ? "kids" : /Exhibition/.test(type) ? "expo" : /Theater|Dance/.test(type) ? "theatre" : "");
+      const venue = e.location?.name && e.location.name !== "Неизвестно" ? e.location.name : "";
+      add({ title: e.name, category: classify(clean(e.name), hint, clean(e.description || "")), city, venue, date, image: ldImage(e), description: e.description },
+        { seller: "Афиша", url: String(e.url).replace(/[?#].*$/, ""), price: ldPrice(e), currency: "RUB" });
+      n++;
+    }
+  });
+  // Кино: список фильмов в прокате -> страница фильма со всеми кинотеатрами и ценами
+  const sched = await get(`https://www.afisha.ru/${slug}/schedule_cinema/`);
+  const films = [...new Set([...sched.matchAll(new RegExp(`href="/${slug}/schedule_cinema_product/([a-z0-9_-]+)/`, "g"))].map((m) => m[1]))].slice(0, MAX_FILMS);
+  await pmap(films, async (f) => {
+    const url = `https://www.afisha.ru/${slug}/schedule_cinema_product/${f}/`;
+    const html = await get(url);
+    if (!html) return;
+    const ld = jsonLdEvents(html).concat();
+    let title = (html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/) || [])[1];
+    title = clean(title || "", 140).replace(/^Фильм\s+/, "").replace(/\s*\(\d{4}\)$/, "").replace(/\s*[—–-]\s*расписание.*$/i, "");
+    const crumbs = [...html.matchAll(/"name":"Фильм ([^"]+)"/g)];
+    if (crumbs.length) title = decode(crumbs[0][1]);
+    if (!title) return;
+    const image = (html.match(/<meta property="og:image" content="([^"]+)"/) || [])[1] || "";
+    const desc = (html.match(/<meta name="description" content="([^"]+)"/) || [])[1] || "";
+    const items = html.split('data-test="ITEM"').slice(1);
+    for (const it of items) {
+      const m = it.match(new RegExp(`ITEM-NAME" href="(/${slug}/cinema/[^"]+/)">([^<]+)<`));
+      if (!m) continue;
+      const prices = [...it.slice(0, 20000).matchAll(/от\s*([\d\s ]+)\s*₽/g)].map((x) => Number(x[1].replace(/\D/g, ""))).filter((x) => x > 0);
+      const name = decode(m[2]);
+      const town = (name.match(/\(([^)]+)\)\s*$/) || [])[1];
+      const c = town && isKnownCity(town) ? canonCity(town) : city;
+      add({ title, category: "movie", city: c, venue: "", date: FILM_DATE, image, description: desc },
+        { seller: name.replace(/\s*\([^)]+\)\s*$/, ""), url: "https://www.afisha.ru" + m[1], price: prices.length ? Math.min(...prices) : null, currency: "RUB" });
+      n++;
+    }
+    void ld;
+  });
+  return n;
+}
+
+async function afisha() {
+  let cities = await afishaCities();
+  if (MAX_CITIES) cities = cities.slice(0, MAX_CITIES);
+  log("afisha cities:", cities.length);
+  let done = 0;
+  // города по очереди пачками, внутри города параллельно
+  for (let i = 0; i < cities.length; i += 4) {
+    await pmap(cities.slice(i, i + 4), async ([slug, name]) => {
+      const n = await afishaCity(slug, name);
+      done++;
+      if (done % 20 === 0 || n > 200) log(`afisha ${done}/${cities.length} ${name}: ${n}`);
+    });
+  }
+}
+
+// ---------- Кассир.ру ----------
+const KASSIR = {
+  msk: "Москва", spb: "Санкт-Петербург", ekb: "Екатеринбург", kzn: "Казань", nsk: "Новосибирск", nn: "Нижний Новгород",
+  krd: "Краснодар", samara: "Самара", ufa: "Уфа", perm: "Пермь", omsk: "Омск", chel: "Челябинск", krsk: "Красноярск",
+  vrn: "Воронеж", rnd: "Ростов-на-Дону", sochi: "Сочи", kgd: "Калининград", tmn: "Тюмень", irk: "Иркутск", tula: "Тула",
+  yar: "Ярославль", vlg: "Волгоград", sar: "Саратов", izh: "Ижевск", ulyanovsk: "Ульяновск", vl: "Владивосток", khv: "Хабаровск",
+  orenburg: "Оренбург", kemerovo: "Кемерово", barnaul: "Барнаул", tomsk: "Томск", penza: "Пенза", ryazan: "Рязань", lipetsk: "Липецк",
+};
+const KASSIR_PATHS = { "": "", "bilety-na-koncert": "", "bilety-v-teatr": "theatre", "bilety-na-sportivnye-meropriyatiya": "sport",
+  "detskaya-afisha": "kids", "bilety-na-stendap": "standup", "bilety-na-shou": "", "bilety-na-festivali": "", "bilety-na-vystavki": "expo" };
+async function kassir() {
+  await pmap(Object.entries(KASSIR), async ([sub, city]) => {
+    let n = 0;
+    await pmap(Object.entries(KASSIR_PATHS), async ([path, hint]) => {
+      const html = await get(`https://${sub}.kassir.ru/${path}`, 2);
+      for (const e of jsonLdEvents(html)) {
+        const date = pickDate(e.startDate, e.endDate);
+        if (!date || !e.url || !String(e.url).includes("kassir.ru")) continue;
+        add({ title: e.name, category: classify(clean(e.name), hint, clean(e.description || ""), e.location?.name || ""), city, venue: e.location?.name || "", date, image: ldImage(e), description: e.description },
+          { seller: "Кассир.ру", url: String(e.url).replace(/[?#].*$/, ""), price: ldPrice(e), currency: "RUB" });
+        n++;
+      }
+    });
+    if (n) log("kassir", sub, n);
+  });
+}
+
+// ---------- Тикетпро (Беларусь) ----------
+function nextFlight(html) {
+  let d = "";
+  for (const m of html.matchAll(/self\.__next_f\.push\(\[1,"((?:[^"\\]|\\.)*)"\]\)/g)) { try { d += JSON.parse('"' + m[1] + '"'); } catch {} }
+  return d;
+}
+async function ticketpro() {
+  const pages = ["", "ru/collections/novyj-god", "ru/collections/upcoming-events"];
+  let n = 0;
+  for (const p of pages) {
+    const d = nextFlight(await get("https://ticketpro.by/" + p));
+    for (const m of d.matchAll(/\{"id":"[0-9a-f-]+","externalId":[^,]*,"slug":"([^"]+)"/g)) {
+      let seg = d.slice(m.index, m.index + 6000);
+      const nxt = seg.slice(20).search(/\{"id":"[0-9a-f-]+","externalId"/);
+      if (nxt > 0) seg = seg.slice(0, nxt + 20);
+      const city = (seg.match(/"city":\{[^}]*"name":"([^"]+)"/) || [])[1];
+      const venue = (seg.match(/"title":"((?:[^"\\]|\\.)*)","addressLine"/) || [])[1];
+      const start = (seg.match(/"startTime":"([^"]+)"/) || [])[1];
+      const end = (seg.match(/"endTime":"([^"]+)"/) || [])[1];
+      const price = Number((seg.match(/"minPrice":([0-9.]+)/) || [])[1]);
+      const tm = seg.match(/"primaryCategory":(?:null|\{[^{}]*\}),"locale":(?:null|"[a-z]+"),"title":"((?:[^"\\]|\\.)*)","description":(null|"((?:[^"\\]|\\.)*)")/) || [];
+      const title = [null, tm[1], tm[3] || ""];
+      const cover = (seg.match(/"coverS3Key":"([^"]+)"/) || [])[1];
+      const date = pickDate(start, end);
+      if (!city || !title[1] || !date) continue;
+      const t = JSON.parse('"' + title[1] + '"');
+      const vname = venue ? JSON.parse('"' + venue + '"') : "";
+      if (/kinoplan/.test(m[1]) || /cinema|кинотеатр/i.test(vname)) {
+        add({ title: t, category: "movie", city, venue: "", date: FILM_DATE, image: cover ? "https://cdn.ticketpro.by/" + encodeURI(cover) : "", description: "" },
+          { seller: vname || "Тикетпро", url: "https://ticketpro.by/ru/event/" + m[1], price: price > 0 ? price : null, currency: "BYN" });
+        n++; continue;
+      }
+      add({ title: t, category: classify(t, "", JSON.parse('"' + (title[2] || "") + '"'), venue ? JSON.parse('"' + venue + '"') : ""), city, venue: venue ? JSON.parse('"' + venue + '"') : "", date,
+        image: cover ? "https://cdn.ticketpro.by/" + encodeURI(cover) : "", description: JSON.parse('"' + (title[2] || "") + '"') },
+        { seller: "Тикетпро", url: "https://ticketpro.by/ru/event/" + m[1], price: price > 0 ? price : null, currency: "BYN" });
+      n++;
+    }
+  }
+  log("ticketpro", n);
+}
+
+// ---------- BezKassira (Беларусь) ----------
+const BK_HINT = (path) => /teatry\/childrens|dlya_detey/.test(path) ? "kids" : /teatry/.test(path) ? "theatre" : /exhibition/.test(path) ? "expo"
+  : /humor/.test(path) ? "standup" : /sport/.test(path) ? "sport" : /biznes/.test(path) ? "business" : /it_i_internet/.test(path) ? "it"
+  : /party/.test(path) ? "party" : /education|psihologiya/.test(path) ? "lecture" : /kino/.test(path) ? "filmfest" : "";
+async function bezkassira() {
+  const home = await get("https://bezkassira.by/");
+  const paths = [...new Set([...home.matchAll(/https:\/\/bezkassira\.by\/events\/([a-z_/-]+)\//g)].map((m) => m[1]))]
+    .filter((p) => !/online|sertifikat|krasota|ekskursii/.test(p));
+  let n = 0;
+  const handle = (html, hint) => {
+    for (const e of jsonLdEvents(html)) {
+      const date = pickDate(e.startDate, e.endDate);
+      const addr = e.location?.address;
+      const city = typeof addr === "object" ? addr.addressLocality : "";
+      if (!date || !e.url || !city || /онлайн/i.test(city)) continue;
+      if (hint === "filmfest" && /кино|cinema|синема/i.test(e.location?.name || "")) {
+        // сеансы фильмов в кинотеатрах: в общий список фильма, продавец = кинотеатр
+        add({ title: e.name, category: "movie", city, venue: "", date: FILM_DATE, image: ldImage(e), description: e.description },
+          { seller: e.location.name, url: String(e.url), price: ldPrice(e), currency: "BYN" });
+        n++; continue;
+      }
+      const cat = hint === "filmfest" ? "filmfest" : classify(clean(e.name), hint, clean(e.description || ""), e.location?.name || "");
+      add({ title: e.name, category: cat, city, venue: e.location?.name || "", date, image: ldImage(e), description: e.description },
+        { seller: "BezKassira", url: String(e.url), price: ldPrice(e), currency: "BYN" });
+      n++;
+    }
+  };
+  handle(home, "");
+  await pmap(paths, async (p) => {
+    for (let page = 1; page <= 3; page++) {
+      const html = await get(`https://bezkassira.by/events/${p}/` + (page > 1 ? `?page=${page}` : ""), 2);
+      if (!html) break;
+      const before = n; handle(html, BK_HINT(p));
+      if (n === before) break;
+    }
+  });
+  log("bezkassira", n);
+}
+
+// ---------- afisha.me: кино Минска по кинотеатрам ----------
+async function afishaMe() {
+  const list = await get("https://afisha.me/film/");
+  const films = [...new Set([...list.matchAll(/href="(https:\/\/afisha\.me\/film\/[a-z0-9_-]+\/)"/g)].map((m) => m[1]))].slice(0, 60);
+  let n = 0;
+  await pmap(films, async (url) => {
+    const html = await get(url);
+    if (!html) return;
+    const title = clean((html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/) || [])[1] || "", 140);
+    if (!title) return;
+    const image = (html.match(/<meta property="og:image" content="([^"]+)"/) || [])[1] || "";
+    const desc = (html.match(/<meta (?:name|property)="(?:og:)?description" content="([^"]+)"/) || [])[1] || "";
+    for (const block of html.split('class="a-event-item').slice(1)) {
+      const m = block.match(/<a href="([^"]+)" class="header__link"[\s\S]*?<span itemprop="name">([^<]+)<\/span>/);
+      if (!m) continue;
+      const prices = [...block.matchAll(/data-price="\s*от\s*([\d.,]+)\s*руб/g)].map((x) => Number(x[1].replace(",", ".")));
+      add({ title, category: "movie", city: "Минск", venue: "", date: FILM_DATE, image, description: desc },
+        { seller: decode(m[2]).trim(), url: m[1], price: prices.length ? Math.min(...prices) : null, currency: "BYN" });
+      n++;
+    }
+  });
+  log("afisha.me", n);
+}
+
+const SOURCES = { afisha, kassir, ticketpro, bezkassira, afishame: afishaMe };
+
+const t0 = Date.now();
+await pmap(Object.entries(SOURCES).filter(([k]) => !ONLY || ONLY.includes(k)), async ([k, fn]) => {
+  try { await fn(); } catch (e) { log("source failed", k, e.stack); }
+});
+const list = [...events.values()].filter((e) => e.offers.length);
+for (const e of list) e.offers.sort((a, b) => (a.price == null) - (b.price == null) || (a.price ?? 0) - (b.price ?? 0));
+writeFileSync(OUT, JSON.stringify({ generated: new Date().toISOString(), today: TODAY, events: list }));
+const byCat = {}; for (const e of list) byCat[e.category] = (byCat[e.category] || 0) + 1;
+log(`done in ${Math.round((Date.now() - t0) / 1000)}s: ${list.length} events, ${new Set(list.map((e) => e.city)).size} cities, ${requests} requests, ${failures} failed`);
+log(JSON.stringify(byCat));
