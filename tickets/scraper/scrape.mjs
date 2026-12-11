@@ -35,7 +35,9 @@ const CITY_CANON = new Map();
 for (const cc of ["BY", "RU"]) for (const c of CITIES[cc]) if (!CITY_CANON.has(ckey(c))) CITY_CANON.set(ckey(c), c);
 const CITY_ALIAS = { "могилев": "Могилёв", "санкт петербург": "Санкт-Петербург", "спб": "Санкт-Петербург" };
 function canonCity(c) {
-  c = String(c || "").replace(/^(г\.|город)\s*/i, "").replace(/\s*\(.*\)\s*$/, "").trim();
+  c = String(c || "").replace(/[\u0000-\u001f\u00ad\u200b-\u200f]/g, "")
+    .replace(/^(г\.\s*|город\s+|п\.\s*|пос\.\s*|пгт\.?\s+|д\.\s*|аг\.\s*|р\.\s*п\.\s*)/i, "")
+    .replace(/\s*\(.*\)\s*$/, "").trim();
   const k = ckey(c);
   return CITY_ALIAS[k] || CITY_CANON.get(k) || c;
 }
@@ -83,7 +85,7 @@ async function get(url, tries = 2) {
 const pmap = (list, fn) => Promise.all(list.map(fn));
 
 // ---------- Разбор ----------
-const decode = (s) => String(s || "")
+const decode = (s) => String(s || "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "")
   .replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&laquo;/g, "«").replace(/&raquo;/g, "»")
   .replace(/&ndash;/g, "–").replace(/&mdash;/g, "—").replace(/&nbsp;/g, " ").replace(/&bull;/g, "•").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
   .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n));
@@ -166,6 +168,7 @@ const normTitle = (s) => ckey(s).replace(/^(билеты на|концерт|к�
 function add(ev, offer) {
   if (!ev.title || !ev.city || !ev.date || !offer.url) return;
   ev.city = canonCity(ev.city);
+  if (!/^[А-ЯЁA-Z]/.test(ev.city) || ev.city.length < 2) return;
   const key = [normTitle(ev.title), ckey(ev.city), ev.category === "movie" ? "film" : ev.date].join("|");
   let e = events.get(key);
   if (!e) {
