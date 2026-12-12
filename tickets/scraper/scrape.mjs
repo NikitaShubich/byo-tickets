@@ -50,20 +50,31 @@ const DEADLINE = Date.now() + Number(args.deadline || 80) * 60e3;
 const TIMEOUT = Number(args.timeout || 15) * 1000;
 let active = 0; const queue = [];
 let requests = 0, failures = 0, skipped = 0;
-const hosts = new Map(); // host -> {ok, fail, streak, ms}
+const hosts = new Map(); // host -> {ok, fail, streak, ms, active, pauseUntil}
 async function slot() {
   if (active < CONCURRENCY) { active++; return; }
   await new Promise((r) => queue.push(r)); active++;
 }
 function release() { active--; const n = queue.shift(); if (n) n(); }
-async function get(url, tries = 2) {
+// Не больше HOST_LIMIT запросов к одному сайту одновременно: Афиша и Кассир иначе отвечают 429.
+const HOST_LIMIT = Number(args.perhost || 4);
+async function hostSlot(h) {
+  while (h.active >= HOST_LIMIT || Date.now() < h.pauseUntil) await new Promise((r) => setTimeout(r, 200));
+  h.active++;
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function get(url, tries = 3) {
   const host = new URL(url).host;
-  const h = hosts.get(host) || hosts.set(host, { ok: 0, fail: 0, streak: 0, ms: 0 }).get(host);
-  if (Date.now() > DEADLINE || h.streak >= 12) { skipped++; return ""; }
+  const h = hosts.get(host) || hosts.set(host, { ok: 0, fail: 0, streak: 0, ms: 0, active: 0, pauseUntil: 0 }).get(host);
+  // Сайт пропускаем, только если он ни разу не ответил (мёртвый поддомен). Живой сайт при ошибках
+  // ставим на паузу и пробуем дальше, а не выкидываем.
+  const dead = () => h.ok === 0 && h.streak >= 8;
+  if (Date.now() > DEADLINE || dead()) { skipped++; return ""; }
+  await hostSlot(h);
   await slot();
   try {
     for (let i = 0; i < tries; i++) {
-      if (Date.now() > DEADLINE || h.streak >= 12) { skipped++; return ""; }
+      if (Date.now() > DEADLINE || dead()) { skipped++; return ""; }
       const t = Date.now();
       try {
         requests++;
@@ -75,12 +86,12 @@ async function get(url, tries = 2) {
         return text;
       } catch (e) {
         h.fail++; h.streak++;
-        if (h.streak === 12) log("skip host after 12 errors in a row:", host, e.message);
+        if (h.streak % 5 === 0) { h.pauseUntil = Date.now() + Math.min(120, 15 * (h.streak / 5)) * 1000; log("pause", host, "after", h.streak, "errors:", e.message); }
         if (i === tries - 1) { failures++; if (h.fail <= 5) log("fail", url, e.message); return ""; }
-        await new Promise((r) => setTimeout(r, 1000 * (i + 1)));
+        await sleep(2000 * (i + 1));
       }
     }
-  } finally { release(); }
+  } finally { release(); h.active--; }
 }
 const pmap = (list, fn) => Promise.all(list.map(fn));
 
@@ -274,7 +285,8 @@ const KASSIR = {
 const KASSIR_PATHS = { "": "", "bilety-na-koncert": "", "bilety-v-teatr": "theatre", "bilety-na-sportivnye-meropriyatiya": "sport",
   "detskaya-afisha": "kids", "bilety-na-stendap": "standup", "bilety-na-shou": "", "bilety-na-festivali": "", "bilety-na-vystavki": "expo" };
 async function kassir() {
-  await pmap(Object.entries(KASSIR), async ([sub, city]) => {
+  const subs = Object.entries(KASSIR);
+  for (let i = 0; i < subs.length; i += 3) await pmap(subs.slice(i, i + 3), async ([sub, city]) => {
     let n = 0;
     await pmap(Object.entries(KASSIR_PATHS), async ([path, hint]) => {
       const html = await get(`https://${sub}.kassir.ru/${path}`, 2);
