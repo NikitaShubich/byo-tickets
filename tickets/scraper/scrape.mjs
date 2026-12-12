@@ -261,6 +261,14 @@ async function afishaCity(slug, cityName) {
 
 async function afisha() {
   let cities = await afishaCities();
+  // Афиша отдаёт GitHub ~250 городов за 80 минут. Топ-80 городов обходим каждый день,
+  // остальные по кругу: каждый день начинаем с нового места, за 2–3 дня обходим все.
+  if (!MAX_CITIES && cities.length > 80) {
+    const top = cities.slice(0, 80), rest = cities.slice(80);
+    const dayN = Math.floor(Date.now() / 86400e3);
+    const shift = (dayN * 170) % rest.length;
+    cities = top.concat(rest.slice(shift), rest.slice(0, shift));
+  }
   if (MAX_CITIES) cities = cities.slice(0, MAX_CITIES);
   log("afisha cities:", cities.length);
   let done = 0;
