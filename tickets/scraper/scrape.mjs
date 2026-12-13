@@ -176,11 +176,17 @@ const SECTION_HINT = { concerts: "", theatre: "theatre", standup: "standup", kid
 // ---------- Сборка: одно событие = все продавцы ----------
 const events = new Map();
 const normTitle = (s) => ckey(s).replace(/^(билеты на|концерт|концерт группы|шоу|спектакль|фильм)\s+/, "").replace(/[«»"'`.,:;!?()\[\]–—-]/g, " ").replace(/\s+/g, " ").trim();
+// Строки из регулярок и slice() в V8 ссылаются на всю исходную страницу (сотни КБ). Если сохранить
+// такую строку в events, вся страница остаётся в памяти до конца прогона — на ~300 городах это 2+ ГБ
+// и падение «heap out of memory». own() делает независимую копию строки.
+const own = (s) => (typeof s === "string" && s ? Buffer.from(s, "utf8").toString("utf8") : s);
 function add(ev, offer) {
   if (!ev.title || !ev.city || !ev.date || !offer.url) return;
-  ev.city = canonCity(ev.city);
+  for (const f of ["title", "city", "venue", "date", "image", "description", "category"]) ev[f] = own(ev[f]);
+  offer = { ...offer, seller: own(offer.seller), url: own(offer.url), currency: own(offer.currency) };
+  ev.city = own(canonCity(ev.city));
   if (!/^[А-ЯЁA-Z]/.test(ev.city) || ev.city.length < 2) return;
-  const key = [normTitle(ev.title), ckey(ev.city), ev.category === "movie" ? "film" : ev.date].join("|");
+  const key = own([normTitle(ev.title), ckey(ev.city), ev.category === "movie" ? "film" : ev.date].join("|"));
   let e = events.get(key);
   if (!e) {
     e = { k: createHash("sha1").update(key).digest("hex").slice(0, 20), title: clean(ev.title, 140), category: ev.category, city: ev.city,
