@@ -222,8 +222,7 @@ async function route(request, env, url) {
     if (!env.CHANNEL_ID) throw new HttpError(400, "Не задан CHANNEL_ID (канал, куда бот публикует подборки)");
     const ev = await env.DB.prepare("SELECT * FROM events WHERE id = ?").bind(Number(m[1])).first();
     if (!ev) throw new HttpError(404, "Событие не найдено");
-    const { results: offers } = await env.DB.prepare(
-      "SELECT * FROM offers WHERE event_id = ? ORDER BY price_from IS NULL, price_from ASC").bind(ev.id).all();
+    const offers = await eventOffers(env, ev);
     const origin = url.origin;
     const lines = [
       `<b>${esc(ev.title)}</b>`,
@@ -541,19 +540,48 @@ async function appLink(env) {
   return `https://t.me/${me.username}?startapp`;
 }
 
-// Подборка ближайших событий (2 недели), «Рекомендуем» первыми. Возвращает число каналов, куда ушло.
+// Продавцы события: у ручных — таблица offers, у автосбора — events.offers_json. Дешёвые первыми.
+async function eventOffers(env, ev) {
+  if (ev.offers_json) {
+    return JSON.parse(ev.offers_json).map((o, i) => ({ id: `a/${ev.id}/${i}`, seller: o.seller, url: o.url,
+      price_from: o.price, currency: o.currency }))
+      .sort((a, b) => (a.price_from == null) - (b.price_from == null) || (a.price_from || 0) - (b.price_from || 0));
+  }
+  const { results } = await env.DB.prepare(
+    "SELECT * FROM offers WHERE event_id = ? ORDER BY price_from IS NULL, price_from ASC").bind(ev.id).all();
+  return results;
+}
+
+// Подборка ближайших событий (2 недели) в больших городах, «Рекомендуем» первыми, без кино
+// и без повторов названий. Возвращает число каналов, куда ушло.
+const DIGEST_CITIES = ["минск", "москва", "санкт-петербург"];
 async function postDigest(env) {
   const chats = promoChannels(env);
   if (!chats.length) throw new HttpError(400, "Не заданы PROMO_CHANNELS или CHANNEL_ID");
   const from = today();
   const to = new Date(Date.now() + 3 * 3600 * 1000 + 14 * DAY).toISOString().slice(0, 10);
-  const { results: events } = await env.DB.prepare(
-    `SELECT e.*, (SELECT MIN(price_from) FROM offers o WHERE o.event_id = e.id) AS min_price,
-            (SELECT currency FROM offers o WHERE o.event_id = e.id AND price_from IS NOT NULL ORDER BY price_from LIMIT 1) AS cur
-     FROM events e WHERE date >= ? AND date <= ?
-     ORDER BY (promoted_until >= ?) DESC, date ASC LIMIT 8`
-  ).bind(from, to, from).all();
+  const { results: rows } = await env.DB.prepare(
+    `SELECT * FROM events WHERE date >= ? AND date <= ? AND category NOT IN ('movie','filmfest')
+       AND (promoted_until >= ? OR city_key IN (${DIGEST_CITIES.map(() => "?").join(",")}) OR ext_key IS NULL)
+     ORDER BY (promoted_until >= ?) DESC, date ASC LIMIT 400`
+  ).bind(from, to, from, ...DIGEST_CITIES, from).all();
+  // По очереди из каждого города, чтобы в подборке были и Минск, и Москва, и Питер.
+  const seen = new Set(), byCity = {};
+  for (const e of rows) {
+    const k = e.title.toLowerCase();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    (byCity[e.promoted_until >= from ? "" : e.city] ||= []).push(e);
+  }
+  const events = [...(byCity[""] || [])];
+  const queues = Object.keys(byCity).filter(Boolean).map((c) => byCity[c]);
+  while (events.length < 9 && queues.some((q) => q.length)) for (const q of queues) if (q.length && events.length < 9) events.push(q.shift());
   if (!events.length) return 0;
+  for (const e of events) {
+    const o = (await eventOffers(env, e)).find((x) => x.price_from != null);
+    if (o) { e.min_price = o.price_from; e.cur = o.currency; }
+  }
+  events.sort((a, b) => (b.promoted_until >= from) - (a.promoted_until >= from) || (a.date < b.date ? -1 : 1));
   const link = await appLink(env);
   const text = [
     "<b>Куда пойти в ближайшие две недели</b>",

@@ -22,8 +22,8 @@
     "ALLOW_ABOVE_FACE": "",
     // Канал для подборок: CHANNEL_ID — @username или id канала (бот должен быть в нём админом),
     // CHANNEL_URL — ссылка на канал для кнопки в профиле.
-    "CHANNEL_ID": "",
-    "CHANNEL_URL": "",
+    "CHANNEL_ID": "@byoticketsplatform",
+    "CHANNEL_URL": "https://t.me/byoticketsplatform",
     // Куда писать по вопросам оплаты (/paysupport), например @nikita
     "SUPPORT_CONTACT": "",
     // Каналы для автоподборки и рекламного поста через запятую (бот — админ в каждом),
