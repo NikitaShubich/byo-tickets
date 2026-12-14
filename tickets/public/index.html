@@ -34,6 +34,11 @@ header{padding:calc(16px + var(--tg-safe-area-inset-top,0px) + var(--tg-content-
 .hero{margin:10px 0 0;font:900 40px/.95 var(--display);letter-spacing:-.03em;text-transform:uppercase}
 .tabs{display:flex;gap:20px;border-bottom:1.5px solid var(--line);margin-top:14px;position:sticky;top:0;background:var(--bg);z-index:5}
 .tabs button{border:0;background:none;padding:10px 0;font-weight:600;color:var(--muted);cursor:pointer;border-bottom:4px solid transparent;margin-bottom:-1.5px}
+.tabs{overflow-x:auto;scrollbar-width:none}.tabs button{white-space:nowrap}
+.support{padding:4px 16px 24px}
+.support .bubble{max-width:85%;padding:10px 12px;border-radius:14px;margin:8px 0;white-space:pre-wrap;word-wrap:break-word;background:var(--surface);border:1px solid var(--line)}
+.support .bubble.me{margin-left:auto;background:var(--accent);color:var(--bg);border-color:var(--accent)}
+.support .bubble small{display:block;opacity:.7;font-size:12px;margin-top:4px}
 .tabs button.on{color:var(--ink);font-weight:700;border-bottom-color:var(--accent)}
 .search{display:flex;gap:8px;margin-top:12px}
 .search input{flex:1;min-width:0}
@@ -153,6 +158,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
 <nav class="tabs" role="tablist" style="padding:0 16px">
   <button id="tab-events" class="on" role="tab">Найти билеты</button>
   <button id="tab-lots" role="tab">Барахолка</button>
+  <button id="tab-support" role="tab">Поддержка</button>
 </nav>
 <div class="searchwrap" style="padding:0 16px"><div class="search"><input id="q" type="search" placeholder="Артист, форум, хакатон…" autocomplete="off" aria-label="Поиск"></div></div>
 <div class="chips" id="chips"></div>
@@ -316,6 +322,10 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
     state.tab = t; state.mine = false;
     $("tab-events").classList.toggle("on", t === "events");
     $("tab-lots").classList.toggle("on", t === "lots");
+    $("tab-support").classList.toggle("on", t === "support");
+    var sup = t === "support";
+    document.querySelector(".searchwrap").hidden = sup; $("chips").hidden = sup; $("subchips").hidden = sup;
+    if (sup) { $("hero").innerHTML = 'Напишите<br><span class="hl">нам</span>'; $("fab").hidden = true; renderSupport(); haptic(); return; }
     $("q").placeholder = t === "events" ? "Артист, форум, хакатон…" : "Что ищете…";
     $("hero").innerHTML = t === "events" ? 'Куда пойти<br><span class="hl">дешевле</span>' : 'Билеты<br><span class="hl">от людей</span>';
     renderChips(); renderFab(); load(); haptic();
@@ -376,9 +386,42 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
   function isKnownCity(v) { return !!cityCountry(v); }
   $("tab-events").onclick = function () { setTab("events"); };
   $("tab-lots").onclick = function () { setTab("lots"); };
+  $("tab-support").onclick = function () { setTab("support"); };
+
+  // ---------- Поддержка ----------
+  // Обращение уходит администраторам в бот. Ответ админа приходит пользователю в чат с ботом и виден здесь.
+  function renderSupport() {
+    ++seq;
+    var l = $("list"); l.className = "support"; l.textContent = "";
+    l.appendChild(el("p", { class: "meta", text: "Вопрос, жалоба на продавца, неработающая ссылка или идея? Напишите, администратор ответит здесь и в чате с ботом." }));
+    var hist = el("div", {}); l.appendChild(hist);
+    var ta = el("textarea", { rows: "4", maxlength: "2000", placeholder: "Опишите, что случилось. Если про событие или лот, добавьте название и город." });
+    var send = el("button", { class: "btn", text: "Отправить" });
+    l.appendChild(ta); l.appendChild(el("div", { class: "actions", style: "margin-top:10px" }, [send]));
+    function paint(list) {
+      hist.textContent = "";
+      list.forEach(function (m) {
+        var d = new Date(m.created_at);
+        hist.appendChild(el("div", { class: "bubble" + (m.from_admin ? "" : " me") }, [m.text,
+          el("small", { text: (m.from_admin ? "Поддержка · " : "") + d.toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) })]));
+      });
+    }
+    if (!cfg.user) { ta.disabled = true; send.disabled = true; hist.appendChild(el("p", { class: "empty", text: "Откройте приложение в Telegram, чтобы написать в поддержку." })); return; }
+    api("/api/support").then(function (d) { if (state.tab === "support") paint(d.messages); }).catch(function () {});
+    send.onclick = function () {
+      var text = ta.value.trim();
+      if (text.length < 3) return alertMsg("Напишите чуть подробнее");
+      send.disabled = true;
+      api("/api/support", { method: "POST", body: { text: text } })
+        .then(function (d) { ta.value = ""; paint(d.messages); alertMsg("Отправлено. Ответ придёт в чат с ботом и появится здесь."); })
+        .catch(function (e) { alertMsg(e.message); })
+        .then(function () { send.disabled = false; });
+    };
+  }
 
   var seq = 0;
   function load() {
+    if (state.tab === "support") return;
     var my = ++seq;
     var p = new URLSearchParams();
     if ($("q").value.trim()) p.set("q", $("q").value.trim());
@@ -755,7 +798,8 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
     $("l-hint").textContent = cfg.allowAboveFace
       ? "Покупатель напишет вам в Telegram. Деньги и билет передаёте напрямую, BYO в сделке не участвует."
       : "Цена не выше номинала: в России перепродажа дороже номинала запрещена. Покупатель напишет вам в Telegram, BYO в сделке не участвует.";
-    if (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param === "sell") setTab("lots"); else { renderChips(); renderFab(); load(); }
+    if (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param === "sell") setTab("lots");
+    else if (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param === "support") setTab("support"); else { renderChips(); renderFab(); load(); }
   }).catch(function (e) { showEmpty(e.message); });
 })();
 </script>

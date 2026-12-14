@@ -122,6 +122,23 @@ async function route(request, env, url) {
     });
   }
 
+  // ---------- Поддержка ----------
+  if (path === "/api/support" && method === "GET") {
+    if (!user) throw new HttpError(401, "Откройте приложение в Telegram");
+    return json({ messages: await supportThread(env, user.id) });
+  }
+  if (path === "/api/support" && method === "POST") {
+    if (!user) throw new HttpError(401, "Откройте приложение в Telegram");
+    const b = await body(request);
+    const text = String(b.text || "").trim().slice(0, 2000);
+    if (text.length < 3) throw new HttpError(400, "Напишите чуть подробнее");
+    const recent = await env.DB.prepare("SELECT COUNT(*) n FROM support WHERE user_id = ? AND from_admin = 0 AND created_at > ?")
+      .bind(user.id, Date.now() - 3600 * 1000).first();
+    if (recent.n >= 10) throw new HttpError(429, "Слишком много сообщений, попробуйте через час");
+    await supportIn(env, user, text, "приложение");
+    return json({ messages: await supportThread(env, user.id) }, 201);
+  }
+
   // ---------- Афиша ----------
   if (path === "/api/events" && method === "GET") {
     const q = (url.searchParams.get("q") || "").trim();
@@ -697,19 +714,58 @@ async function webhook(request, env, url) {
       await tg(env, "sendMessage", { chat_id: u.message.chat.id, text: "Оплата прошла, спасибо! Вернитесь в BYO Tickets." });
     } else if (u.message && typeof u.message.text === "string") {
       const text = u.message.text;
-      if (text.startsWith("/paysupport")) {
+      const from = u.message.from || {};
+      const reply = u.message.reply_to_message;
+      const ticket = reply && typeof reply.text === "string" && reply.text.match(/^🆘 Поддержка · id (\d+)/);
+      if (u.message.chat.type === "private" && adminIds(env).includes(from.id) && ticket) {
+        // Ответ администратора на обращение: пересылаем пользователю и сохраняем в ленту.
+        const to = Number(ticket[1]);
+        await env.DB.prepare("INSERT INTO support (user_id, from_admin, text, created_at) VALUES (?,1,?,?)")
+          .bind(to, text.slice(0, 4000), Date.now()).run();
+        let ok = true;
+        try {
+          await tg(env, "sendMessage", { chat_id: to, text: "Ответ поддержки BYO Tickets:\n\n" + text,
+            reply_markup: { inline_keyboard: [[{ text: "Открыть поддержку", web_app: { url: url.origin } }]] } });
+        } catch { ok = false; }
+        await tg(env, "sendMessage", { chat_id: from.id, reply_to_message_id: u.message.message_id,
+          text: ok ? "✅ Ответ отправлен" : "Ответ сохранён в разделе «Поддержка», но в чат не дошёл: пользователь не запускал бота." });
+      } else if (text.startsWith("/paysupport")) {
         await tg(env, "sendMessage", { chat_id: u.message.chat.id,
           text: "Вопрос по оплате? Напишите сюда, что купили и что не так, администратор ответит." + (env.SUPPORT_CONTACT ? " Связь: " + env.SUPPORT_CONTACT : "") });
       } else if (text.startsWith("/start")) {
         await tg(env, "sendMessage", { chat_id: u.message.chat.id,
           text: "BYO Tickets: билеты на концерты, форумы и хакатоны дешевле, плюс барахолка билетов от людей.",
           reply_markup: { inline_keyboard: [[{ text: "Открыть BYO Tickets", web_app: { url: url.origin } }]] } });
+      } else if (u.message.chat.type === "private" && !text.startsWith("/") && !adminIds(env).includes(from.id)) {
+        // Любое обычное сообщение боту считаем обращением в поддержку.
+        await supportIn(env, from, text.slice(0, 2000), "чат с ботом");
+        await tg(env, "sendMessage", { chat_id: u.message.chat.id,
+          text: "Передали в поддержку. Ответ придёт сюда и появится в разделе «Поддержка» в приложении." });
       }
     }
   } catch (e) {
     console.error(e);
   }
   return new Response("ok");
+}
+
+// ---------- Поддержка: хранение и уведомление админов ----------
+async function supportThread(env, userId) {
+  const { results } = await env.DB.prepare(
+    "SELECT id, from_admin, text, created_at FROM support WHERE user_id = ? ORDER BY id DESC LIMIT 100").bind(userId).all();
+  return results.reverse();
+}
+async function supportIn(env, user, text, via) {
+  await env.DB.prepare("INSERT INTO support (user_id, username, from_admin, text, created_at) VALUES (?,?,0,?,?)")
+    .bind(user.id, user.username || null, text, Date.now()).run();
+  if (!env.BOT_TOKEN) return;
+  const who = [user.first_name, user.last_name].filter(Boolean).join(" ") + (user.username ? " @" + user.username : "");
+  for (const admin of adminIds(env)) {
+    try {
+      await tg(env, "sendMessage", { chat_id: admin,
+        text: `🆘 Поддержка · id ${user.id}\n${who} · ${via}\n\n${text}\n\nОтветьте на это сообщение (Reply), и ответ уйдёт пользователю.` });
+    } catch (e) { console.error("support", admin, e.message); }
+  }
 }
 
 async function setup(env, url) {
