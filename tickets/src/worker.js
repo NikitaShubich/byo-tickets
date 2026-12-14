@@ -57,10 +57,10 @@ const INIT_DATA_TTL = 24 * 3600; // сек
 
 export default {
   // Cron (wrangler.jsonc → triggers): еженедельная подборка событий в каналы.
-  // Пн/чт 07:00 UTC — подборка; ежедневно 09:00 и 16:00 UTC — пост о событии (если AUTO_POSTS = "1").
+  // Пн/чт 07:00 UTC — подборка; ежедневно 09:00 и 13:00 UTC «Где дешевле», 16:00 UTC «Событие» (если AUTO_POSTS = "1").
   async scheduled(event, env, ctx) {
     if (event.cron === "0 7 * * 1,4") ctx.waitUntil(postDigest(env).catch((e) => console.error(e)));
-    else if (env.AUTO_POSTS === "1") ctx.waitUntil(postSpotlight(env, null, new Date().getUTCHours() < 12 ? "cheap" : "hot").catch((e) => console.error(e)));
+    else if (env.AUTO_POSTS === "1") ctx.waitUntil(postSpotlight(env, null, new Date().getUTCHours() < 15 ? "cheap" : "hot").catch((e) => console.error(e)));
   },
   async fetch(request, env) {
     const url = new URL(request.url);
