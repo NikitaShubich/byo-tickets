@@ -178,6 +178,13 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
       <button class="btn small" id="p-digest">Подборка сейчас</button>
       <button class="btn small" id="p-promo">Рекламный пост + закрепить</button>
     </div>
+    <label style="margin-top:14px">Пост о событии</label>
+    <div class="actions" style="margin-top:6px;flex-wrap:wrap">
+      <button class="btn small ghost" id="p-cheap-me">«Где дешевле» мне в бот</button>
+      <button class="btn small ghost" id="p-hot-me">«Событие» мне в бот</button>
+      <button class="btn small" id="p-cheap">«Где дешевле» в канал</button>
+      <button class="btn small" id="p-hot">«Событие» в канал</button>
+    </div>
     <p class="hint">Подборка уходит сама по понедельникам и четвергам в 10:00.</p>
   </div>
   <label style="margin-top:18px">Цветовая тема</label>
@@ -775,13 +782,17 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
       });
     }).catch(function (e) { alertMsg(e.message); });
   }
-  function promo(kind) {
-    api("/api/promo", { method: "POST", body: { kind: kind, pin: true } })
-      .then(function (d) { alertMsg(d.sent ? "Отправлено в каналов: " + d.sent : "Ничего не отправлено: нет событий на 2 недели или бот не админ в канале"); })
+  function promo(kind, preview) {
+    api("/api/promo", { method: "POST", body: { kind: kind, pin: true, preview: !!preview } })
+      .then(function (d) { alertMsg(d.sent ? (preview ? "Пробный пост в чате с ботом" : "Отправлено в каналов: " + d.sent) : "Ничего не отправлено: нет подходящих событий, бот не админ в канале или вы не запускали бота"); })
       .catch(function (e) { alertMsg(e.message); });
   }
   $("p-digest").onclick = function () { promo("digest"); };
   $("p-promo").onclick = function () { promo("promo"); };
+  $("p-cheap-me").onclick = function () { promo("cheap", true); };
+  $("p-hot-me").onclick = function () { promo("hot", true); };
+  $("p-cheap").onclick = function () { promo("cheap"); };
+  $("p-hot").onclick = function () { promo("hot"); };
   $("p-channel").onclick = function () { if (cfg.channelUrl) openTg(cfg.channelUrl.replace(/^https:\/\/t\.me\//, "")); };
 
   // ---------- Старт ----------
@@ -799,7 +810,13 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
       ? "Покупатель напишет вам в Telegram. Деньги и билет передаёте напрямую, BYO в сделке не участвует."
       : "Цена не выше номинала: в России перепродажа дороже номинала запрещена. Покупатель напишет вам в Telegram, BYO в сделке не участвует.";
     if (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param === "sell") setTab("lots");
-    else if (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param === "support") setTab("support"); else { renderChips(); renderFab(); load(); }
+    else if (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param === "support") setTab("support");
+    else if (tg && tg.initDataUnsafe && /^e\d+$/.test(tg.initDataUnsafe.start_param || "")) {
+      // Открыли из поста в канале: показываем это событие во всех кассах.
+      api("/api/events/" + tg.initDataUnsafe.start_param.slice(1)).then(function (ev) {
+        $("city").value = ev.city; $("q").value = ev.title;
+      }).catch(function () {}).then(function () { renderChips(); renderFab(); load(); });
+    } else { renderChips(); renderFab(); load(); }
   }).catch(function (e) { showEmpty(e.message); });
 })();
 </script>

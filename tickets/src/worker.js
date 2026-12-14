@@ -57,8 +57,10 @@ const INIT_DATA_TTL = 24 * 3600; // сек
 
 export default {
   // Cron (wrangler.jsonc → triggers): еженедельная подборка событий в каналы.
+  // Пн/чт 07:00 UTC — подборка; ежедневно 09:00 и 16:00 UTC — пост о событии (если AUTO_POSTS = "1").
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(postDigest(env).catch((e) => console.error(e)));
+    if (event.cron === "0 7 * * 1,4") ctx.waitUntil(postDigest(env).catch((e) => console.error(e)));
+    else if (env.AUTO_POSTS === "1") ctx.waitUntil(postSpotlight(env, null, new Date().getUTCHours() < 12 ? "cheap" : "hot").catch((e) => console.error(e)));
   },
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -233,6 +235,13 @@ async function route(request, env, url) {
     return json({ ok: true });
   }
 
+  m = path.match(/^\/api\/events\/(\d+)$/);
+  if (m && method === "GET") {
+    const ev = await env.DB.prepare("SELECT id, title, city FROM events WHERE id = ?").bind(Number(m[1])).first();
+    if (!ev) throw new HttpError(404, "Событие не найдено");
+    return json(ev);
+  }
+
   m = path.match(/^\/api\/events\/(\d+)\/post$/);
   if (m && method === "POST") {
     if (!admin) throw new HttpError(403, "Только для администратора");
@@ -260,7 +269,10 @@ async function route(request, env, url) {
   if (path === "/api/promo" && method === "POST") {
     if (!admin) throw new HttpError(403, "Только для администратора");
     const b = await body(request);
-    const sent = b.kind === "digest" ? await postDigest(env) : await postPromo(env, b.pin !== false);
+    // preview: пост приходит только админу в чат с ботом, в канал не уходит.
+    const sent = b.kind === "digest" ? await postDigest(env)
+      : b.kind === "cheap" || b.kind === "hot" ? await postSpotlight(env, b.preview ? [user.id] : null, b.kind)
+      : await postPromo(env, b.pin !== false);
     return json({ ok: true, sent });
   }
 
@@ -610,6 +622,66 @@ async function postDigest(env) {
   ].join("\n");
   return sendAll(env, chats, { text, parse_mode: "HTML", link_preview_options: { is_disabled: true },
     reply_markup: { inline_keyboard: [[{ text: "Открыть BYO Tickets", url: link }]] } }, false);
+}
+
+// Пост об одном событии с двумя кнопками: «Купить билеты» (самый дешёвый продавец) и «Открыть BYO Tickets».
+// cheap — где одно и то же дешевле всего (большая разница цен у продавцов);
+// hot — ближайшее интересное событие в Минске / Москве / Питере, «Рекомендуем» первыми.
+const fmtPrice = (n, cur) => n.toLocaleString("ru-RU").replace(/\u00a0/g, " ") + " " + ({ RUB: "₽", BYN: "Br" }[cur] || cur || "");
+const RU_MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+const ruDate = (d) => Number(d.slice(8)) + " " + RU_MONTHS[Number(d.slice(5, 7)) - 1];
+async function postSpotlight(env, chatsOverride, kind) {
+  const chats = chatsOverride || promoChannels(env);
+  if (!chats.length) throw new HttpError(400, "Не заданы PROMO_CHANNELS или CHANNEL_ID");
+  const from = today();
+  const to = new Date(Date.now() + 3 * 3600 * 1000 + 10 * DAY).toISOString().slice(0, 10);
+  const { results } = await env.DB.prepare(
+    `SELECT * FROM events e WHERE date >= ? AND date <= ? AND title NOT LIKE 'Расписание %'
+       AND (promoted_until >= ? OR city_key IN (${DIGEST_CITIES.map(() => "?").join(",")}))
+       AND NOT EXISTS (SELECT 1 FROM channel_posts p WHERE p.event_id = e.id AND p.posted_at > ?)
+       ${kind === "cheap" ? "AND json_array_length(offers_json) >= 3" : "AND category NOT IN ('movie','filmfest')"}
+     ORDER BY (promoted_until >= ?) DESC, date ASC LIMIT 300`
+  ).bind(from, to, from, ...DIGEST_CITIES, Date.now() - 30 * DAY, from).all();
+  let best = null;
+  for (const e of results) {
+    const offers = (await eventOffers(env, e)).filter((o) => o.price_from > 0);
+    if (!offers.length) continue;
+    const lo = offers[0], hi = offers[offers.length - 1];
+    const score = e.promoted_until >= from ? 1e9 : kind === "cheap" ? Math.min(hi.price_from / lo.price_from, 5) * 100 + offers.length : Math.random();
+    if (kind === "cheap" && hi.price_from < lo.price_from * 2) continue;
+    if (!best || score > best.score) best = { e, lo, hi, n: offers.length, score };
+  }
+  if (!best) return 0;
+  const { e, lo, hi, n } = best;
+  const where = [ruDate(e.date), e.city, e.venue].filter(Boolean).map(esc).join(" · ");
+  const text = kind === "cheap" ? [
+    `💸 <b>Одно и то же, а цена отличается в ${Math.floor(hi.price_from / lo.price_from)} раз</b>`,
+    "",
+    `<b>${esc(e.title)}</b>`,
+    where,
+    "",
+    `Дешевле всего: ${esc(lo.seller)} — <b>${fmtPrice(lo.price_from, lo.currency)}</b>`,
+    `Дороже всего: ${esc(hi.seller)} — ${fmtPrice(hi.price_from, hi.currency)}`,
+    "",
+    `В BYO Tickets цены ${n} продавцов рядом, самые дешёвые сверху 👇`,
+  ] : [
+    `🔥 <b>${esc(e.title)}</b>`,
+    where,
+    "",
+    `Билеты от <b>${fmtPrice(lo.price_from, lo.currency)}</b>` + (n > 1 ? ` · сравнили ${n} продавцов` : ""),
+    "",
+    "Все билеты и цены в одном месте, плюс барахолка билетов от людей 👇",
+  ];
+  const me = await tg(env, "getMe", {});
+  const origin = env.PUBLIC_ORIGIN || "https://byo-tickets.byo-bot.workers.dev";
+  const sent = await sendAll(env, chats, { text: text.join("\n"), parse_mode: "HTML", link_preview_options: { is_disabled: true },
+    reply_markup: { inline_keyboard: [
+      [{ text: `Купить билеты от ${fmtPrice(lo.price_from, lo.currency)}`, url: `${origin}/api/go/${lo.id}` }],
+      [{ text: "Открыть BYO Tickets", url: `https://t.me/${me.username}?startapp=e${e.id}` }],
+    ] } }, false);
+  if (sent && !chatsOverride) await env.DB.prepare("INSERT INTO channel_posts (event_id, kind, posted_at) VALUES (?,?,?)")
+    .bind(e.id, kind, Date.now()).run();
+  return sent;
 }
 
 // Рекламный пост BYO Tickets (текст из PROMO_TEXT), по желанию с закреплением.
