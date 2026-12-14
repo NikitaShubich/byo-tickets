@@ -401,13 +401,13 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
   // ---------- Найти билеты ----------
   function catName(id) { var c = cfg.categories.filter(function (x) { return x.id === id; })[0]; return c ? c.name : ""; }
   var MON = ["ЯНВ", "ФЕВ", "МАР", "АПР", "МАЯ", "ИЮН", "ИЮЛ", "АВГ", "СЕН", "ОКТ", "НОЯ", "ДЕК"];
-  function minPrice(e) { var o = e.offers.filter(function (x) { return x.price_from != null; })[0]; return o ? "от " + money(o.price_from, o.currency) : ""; }
+  function minPrice(e) { var o = e.offers.filter(function (x) { return x.price_from != null; })[0]; return o ? (e.offers.length > 1 ? "от " : "") + money(o.price_from, o.currency) : ""; }
   function offersBox(e) {
     var box = el("div", { class: "offers" });
     e.offers.forEach(function (o, i) {
       var best = i === 0 && o.price_from != null && e.offers.length > 1;
       box.appendChild(el("button", { class: "offer" + (i === 0 ? " best" : ""), onclick: function () { openLink(location.origin + "/api/go/" + o.id); } }, [
-        el("span", {}, [o.seller, best ? el("span", { class: "tag", text: "ДЕШЕВЛЕ" }) : null]),
+        el("span", {}, [e.offers.length === 1 && PER_VENUE[e.category] ? "Купить билеты" : o.seller, best ? el("span", { class: "tag", text: "ДЕШЕВЛЕ" }) : null]),
         el("span", { text: (o.price_from != null ? money(o.price_from, o.currency) + " " : "") + "→" }),
       ]));
     });
@@ -424,7 +424,19 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
       el("span", { class: "meta", text: "переходов: " + e.offers.reduce(function (n, o) { return n + (o.clicks || 0); }, 0) }),
     ]);
   }
+  // Кино: одна карточка = фильм + кинотеатр, в ней одна ссылка на сайт покупки.
+  // Один фильм в нескольких кинотеатрах повторяется, дешёвые кинотеатры идут первыми.
+  var PER_VENUE = { movie: 1, filmfest: 1 };
+  function perVenue(events) {
+    var out = [];
+    events.forEach(function (e) {
+      if (!PER_VENUE[e.category] || e.offers.length < 2) { out.push(e); return; }
+      e.offers.forEach(function (o) { out.push(Object.assign({}, e, { venue: o.seller, offers: [o] })); });
+    });
+    return out;
+  }
   function renderEvents(events) {
+    events = perVenue(events);
     if (!events.length) return showEmpty($("city").value.trim() ? "Пока ничего не нашли. Попробуйте другой запрос, раздел или город." : "Выберите город вверху: покажем все события и цены у всех продавцов.");
     var l = $("list"); l.textContent = "";
     var f = events[0], d = new Date(f.date + "T12:00:00");
