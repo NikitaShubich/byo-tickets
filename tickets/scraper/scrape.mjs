@@ -157,6 +157,8 @@ function classify(title, hint = "", desc = "", venue = "") {
   if (has(/бизнес|предпринимат|форум|конференц|саммит|выставк.{0,20}(франшиз|бизнес)/) || /^(biznes|conference|forum|practicum|business)/.test(hint)) return "business";
   if (has(/стендап|stand ?up|stand-up|открытый микрофон|импровизац|comedy|камеди|юмор/) || hint === "standup") return "standup";
   if (has(/футбол|хоккей|баскетбол|волейбол|гандбол|матч|чемпионат|кубок|теннис|биатлон|фигурн|лига|спорт/) || hint === "sport") return "sport";
+  // «Динамо-Минск vs ЦСКА», «Минчанка – Динамо»: матчи без слова «хоккей» в названии
+  if (has(/\bvs\.?\s|(^|[\s«"])(динамо|цска|ска|спартак|зенит|локомотив|торпедо|авангард|металлург|ак барс|салават|трактор|сибирь|нефтехимик|амур|адмирал|северсталь|витязь|шахт[её]р|минчанка|бате|неман|гомель|юность|ак-барс|хк|фк|вк|бк)[\s»"-]/)) return "sport";
   if (hint === "kids" || has(/детск|для детей|ёлк|елк|дед мороз|новогоднее представлен|кукольн|сказк|мульт/)) return "kids";
   if (hint === "expo" || has(/выставк|экспозиц|музей|галере/)) return "expo";
   if (has(/лекци|мастер-класс|воркшоп|семинар|тренинг/)) return "lecture";
@@ -248,7 +250,9 @@ async function afishaCity(slug, cityName) {
     const ld = jsonLdEvents(html).concat();
     let title = (html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/) || [])[1];
     title = clean(title || "", 140).replace(/^Фильм\s+/, "").replace(/\s*\(\d{4}\)$/, "").replace(/\s*[—–-]\s*расписание.*$/i, "");
-    const crumbs = [...html.matchAll(/"name":"Фильм ([^"]+)"/g)];
+    // «Расписание мультфильма в Москве, 12 декабря Кай и Герда…» -> «Кай и Герда…»
+    title = title.replace(/^расписание\s+\S+\s+в\s+[^,]+,\s*\d{1,2}\s+\S+\s+/i, "").replace(/^(мульт)?фильм\s+/i, "");
+    const crumbs = [...html.matchAll(/"name":"(?:Фильм|Мультфильм|Мультсериал|Аниме) ([^"]+)"/g)];
     if (crumbs.length) title = decode(crumbs[0][1]);
     if (!title) return;
     const image = (html.match(/<meta property="og:image" content="([^"]+)"/) || [])[1] || "";
