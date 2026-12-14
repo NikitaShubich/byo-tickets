@@ -4,11 +4,15 @@ name: Tickets scraper
 
 on:
   schedule:
+    # GitHub часто пропускает плановые запуски, поэтому несколько попыток в сутки.
+    # Повторный сбор почти не тратит записи в базу: неизменённые события воркер не перезаписывает.
     - cron: "17 1 * * *" # 04:17 по Минску/Москве
+    - cron: "43 7 * * *" # 10:43
+    - cron: "29 14 * * *" # 17:29
   workflow_dispatch:
     inputs:
       only:
-        description: "Источники через запятую (afisha,kassir,ticketpro,bezkassira,afishame), пусто = все"
+        description: "Источники через запятую (afisha,kassir,ticketpro,bezkassira,afishame,kinoafisha), пусто = все"
         required: false
         default: ""
 
