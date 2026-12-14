@@ -407,7 +407,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
     e.offers.forEach(function (o, i) {
       var best = i === 0 && o.price_from != null && e.offers.length > 1;
       box.appendChild(el("button", { class: "offer" + (i === 0 ? " best" : ""), onclick: function () { openLink(location.origin + "/api/go/" + o.id); } }, [
-        el("span", {}, [e.offers.length === 1 && PER_VENUE[e.category] ? "Купить билеты" : o.seller, best ? el("span", { class: "tag", text: "ДЕШЕВЛЕ" }) : null]),
+        el("span", {}, [e.seller ? "Купить билеты" : o.seller, best ? el("span", { class: "tag", text: "ДЕШЕВЛЕ" }) : null]),
         el("span", { text: (o.price_from != null ? money(o.price_from, o.currency) + " " : "") + "→" }),
       ]));
     });
@@ -424,14 +424,13 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
       el("span", { class: "meta", text: "переходов: " + e.offers.reduce(function (n, o) { return n + (o.clicks || 0); }, 0) }),
     ]);
   }
-  // Кино: одна карточка = фильм + кинотеатр, в ней одна ссылка на сайт покупки.
-  // Один фильм в нескольких кинотеатрах повторяется, дешёвые кинотеатры идут первыми.
-  var PER_VENUE = { movie: 1, filmfest: 1 };
+  // Во всех разделах одна карточка = событие + площадка или сайт продажи, в ней одна ссылка.
+  // Событие у нескольких продавцов (кинотеатров, касс) повторяется, дешёвые идут первыми.
   function perVenue(events) {
     var out = [];
     events.forEach(function (e) {
-      if (!PER_VENUE[e.category] || e.offers.length < 2) { out.push(e); return; }
-      e.offers.forEach(function (o) { out.push(Object.assign({}, e, { venue: o.seller, offers: [o] })); });
+      if (!e.offers.length) { out.push(e); return; }
+      e.offers.forEach(function (o) { out.push(Object.assign({}, e, { seller: o.seller, offers: [o] })); });
     });
     return out;
   }
@@ -445,7 +444,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
         el("div", { style: "min-width:0" }, [
           el("div", { class: "k", text: (f.promoted ? "Рекомендуем" : "Ближайшее") + " · " + catName(f.category) }),
           el("div", { class: "t", text: f.title }),
-          el("div", { class: "meta", style: "margin-top:6px", text: [f.city, f.venue].filter(Boolean).join(" · ") }),
+          el("div", { class: "meta", style: "margin-top:6px", text: [f.city, f.venue, f.seller !== f.venue ? f.seller : ""].filter(Boolean).join(" · ") }),
         ]),
         el("div", { class: "d" }, [String(d.getDate()), el("small", { text: MON[d.getMonth()] })]),
       ]),
@@ -467,7 +466,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
         var row = el("button", { class: "row-ev", onclick: function () { detail.hidden = !detail.hidden; row.classList.toggle("open", !detail.hidden); haptic(); } }, [
           el("span", { class: "n", text: String(dd.getDate()).padStart(2, "0") }),
           el("span", { class: "i" }, [el("b", {}, [e.promoted ? el("span", { class: "badge", text: "Реклама" }) : null, e.title]),
-            el("span", { class: "meta", text: [(e.category === "movie" ? "в кино до " + dd.getDate() + " " : "") + MON[dd.getMonth()].toLowerCase(), e.city, e.venue, e.offers.length > 1 ? e.offers.length + " " + (e.category === "movie" ? "кинотеатр." : "продавц.") : ""].filter(Boolean).join(" · ") })]),
+            el("span", { class: "meta", text: [(e.category === "movie" ? "в кино до " + dd.getDate() + " " : "") + MON[dd.getMonth()].toLowerCase(), e.city, e.venue, e.seller !== e.venue ? e.seller : ""].filter(Boolean).join(" · ") })]),
           el("span", { class: "p", text: minPrice(e) }),
         ]);
         wrap.appendChild(row); wrap.appendChild(detail); l.appendChild(wrap);
