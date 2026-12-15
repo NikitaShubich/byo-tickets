@@ -60,6 +60,7 @@ export default {
   // Пн/чт 07:00 UTC — подборка; ежедневно 09:00 и 13:00 UTC «Где дешевле», 16:00 UTC «Событие» (если AUTO_POSTS = "1").
   async scheduled(event, env, ctx) {
     if (event.cron === "0 7 * * 1,4") ctx.waitUntil(postDigest(env).catch((e) => console.error(e)));
+    else if (event.cron === "0 15 * * 5") ctx.waitUntil(postMainAd(env).catch((e) => console.error(e)));
     else if (env.AUTO_POSTS === "1") ctx.waitUntil(postSpotlight(env, null, new Date().getUTCHours() < 15 ? "cheap" : "hot").catch((e) => console.error(e)));
   },
   async fetch(request, env) {
@@ -271,6 +272,7 @@ async function route(request, env, url) {
     const b = await body(request);
     // preview: пост приходит только админу в чат с ботом, в канал не уходит.
     const sent = b.kind === "digest" ? await postDigest(env)
+      : b.kind === "main" ? await postMainAd(env, b.preview ? [user.id] : null)
       : b.kind === "cheap" || b.kind === "hot" ? await postSpotlight(env, b.preview ? [user.id] : null, b.kind)
       : await postPromo(env, b.pin !== false);
     return json({ ok: true, sent });
@@ -682,6 +684,53 @@ async function postSpotlight(env, chatsOverride, kind) {
   if (sent && !chatsOverride) await env.DB.prepare("INSERT INTO channel_posts (event_id, kind, posted_at) VALUES (?,?,?)")
     .bind(e.id, kind, Date.now()).run();
   return sent;
+}
+
+// Еженедельная реклама BYO Tickets в основном канале BYO (MAIN_CHANNELS), пятница 18:00 по Минску.
+// Текст меняется по неделям (4 варианта), пример цены берётся из живой афиши.
+async function postMainAd(env, chatsOverride) {
+  const chats = chatsOverride || String(env.MAIN_CHANNELS || "").split(",").map((x) => x.trim()).filter(Boolean);
+  if (!chats.length) return 0;
+  const me = await tg(env, "getMe", {});
+  const app = `https://t.me/${me.username}?startapp`;
+  const chan = String(env.CHANNEL_ID || "").replace(/^@/, "");
+  const from = today();
+  const { results } = await env.DB.prepare(
+    `SELECT * FROM events WHERE date >= ? AND date <= ? AND title NOT LIKE 'Расписание %'
+       AND city_key IN (${DIGEST_CITIES.map(() => "?").join(",")}) AND json_array_length(offers_json) >= 3 LIMIT 300`
+  ).bind(from, new Date(Date.now() + 7 * DAY).toISOString().slice(0, 10), ...DIGEST_CITIES).all();
+  let ex = null;
+  for (const e of results) {
+    const o = JSON.parse(e.offers_json).filter((x) => x.price > 0).sort((a, b) => a.price - b.price);
+    if (o.length < 3) continue;
+    const r = Math.min(o[o.length - 1].price / o[0].price, 5) * 100 + o.length;
+    if (!ex || r > ex.r) ex = { e, lo: o[0], hi: o[o.length - 1], r };
+  }
+  const c = await env.DB.prepare("SELECT count(DISTINCT city_key) n FROM events WHERE date >= ?").bind(from).first();
+  const cities = Math.floor(c.n / 100) * 100;
+  const a = (href, t) => `<a href="${esc(href)}">${esc(t)}</a>`;
+  const hook = ex
+    ? `«${esc(ex.e.title)}» в ${esc(ex.e.city === "Москва" ? "Москве" : ex.e.city === "Минск" ? "Минске" : "Петербурге")} стоит от ${fmtPrice(ex.lo.price, ex.lo.currency)} до ${fmtPrice(ex.hi.price, ex.hi.currency)}, всё зависит от того, где покупать.`
+    : "Один и тот же билет в разных кассах может стоить в разы дороже.";
+  const tail = [
+    "",
+    `👉 ${a(app, "Открыть BYO Tickets")}`,
+    chan ? `📣 Самые дешёвые билеты каждый день: ${a("https://t.me/" + chan, "@" + chan)}` : "",
+  ];
+  const week = Math.floor(Date.now() / (7 * DAY));
+  const variants = [
+    ["🎟 <b>BYO Tickets: билеты дешевле, прямо в Telegram</b>", "", hook + " Мы собрали цены всех касс и кинотеатров России и Беларуси в одном месте, самые дешёвые идут первыми.", "",
+      "• Концерты, кино, хоккей, бои, стендап, театр, форумы", `• Больше ${cities} городов РФ и РБ`, "• Барахолка: продай лишний билет или купи у людей напрямую"],
+    ["💸 <b>Не переплачивай за билеты на выходные</b>", "", hook, "",
+      "BYO Tickets сравнивает цены у всех продавцов: открываешь, выбираешь город и сразу видишь, где дешевле. Без регистрации, прямо в Telegram."],
+    ["🎫 <b>Купил билет и не можешь пойти?</b>", "", "В BYO Tickets есть барахолка: выставь билет за пару секунд, покупатель напишет тебе в Telegram. А если ищешь билет, там же цены всех касс, самые дешёвые сверху.", "",
+      hook],
+    ["🔥 <b>Куда сходить на этой неделе и не переплатить</b>", "", `Концерты, кино, спорт и стендап в ${cities}+ городах России и Беларуси, у каждого события цены всех касс рядом.`, "",
+      hook],
+  ];
+  const text = [...variants[week % variants.length], ...tail].filter((x, i, arr) => x !== "" || arr[i - 1] !== "").join("\n");
+  return sendAll(env, chats, { text, parse_mode: "HTML", link_preview_options: { is_disabled: true },
+    reply_markup: { inline_keyboard: [[{ text: "Открыть BYO Tickets", url: app }]] } }, false);
 }
 
 // Рекламный пост BYO Tickets (текст из PROMO_TEXT), по желанию с закреплением.
