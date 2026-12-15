@@ -57,13 +57,17 @@ const INIT_DATA_TTL = 24 * 3600; // сек
 
 export default {
   // Cron (wrangler.jsonc → triggers): еженедельная подборка событий в каналы.
-  // Пн/чт 07:00 UTC — подборка; ежедневно 09:00 и 13:00 UTC «Где дешевле», 16:00 UTC «Событие» (если AUTO_POSTS = "1").
+  // Один cron на всё (у бесплатного аккаунта Cloudflare лимит на число cron-триггеров), время UTC:
+  // пн/чт 07:00 — подборка; 09:00 и 13:00 — «Где дешевле», 16:00 — «Событие» (если AUTO_POSTS = "1");
+  // пт 15:00 — реклама в основном канале BYO (MAIN_CHANNELS).
   async scheduled(event, env, ctx) {
-    if (event.cron === "0 7 * * 1,4") ctx.waitUntil(postDigest(env).catch((e) => console.error(e)));
-    else if (event.cron === "0 15 * * 5") ctx.waitUntil(postMainAd(env).catch((e) => console.error(e)));
-    // Разовый первый пост 15.12.2026 (текст одобрен в варианте 0). Удалить cron после публикации.
-    else if (event.cron === "40 12 15 12 *") ctx.waitUntil(postMainAd(env, null, 0).catch((e) => console.error(e)));
-    else if (env.AUTO_POSTS === "1") ctx.waitUntil(postSpotlight(env, null, new Date().getUTCHours() < 15 ? "cheap" : "hot").catch((e) => console.error(e)));
+    const d = new Date(event.scheduledTime || Date.now()), h = d.getUTCHours(), wd = d.getUTCDay();
+    const run = (p) => ctx.waitUntil(p.catch((e) => console.error(e)));
+    if (h === 7 && (wd === 1 || wd === 4)) run(postDigest(env));
+    if (h === 15 && wd === 5) run(postMainAd(env));
+    if ((h === 9 || h === 13 || h === 16) && env.AUTO_POSTS === "1") run(postSpotlight(env, null, h < 15 ? "cheap" : "hot"));
+    // Разовый первый пост в основной канал 15.12.2026 (одобренный вариант 0).
+    if (h === 13 && d.toISOString().slice(0, 10) === "2026-12-15") run(postMainAd(env, null, 0));
   },
   async fetch(request, env) {
     const url = new URL(request.url);
