@@ -61,6 +61,8 @@ export default {
   async scheduled(event, env, ctx) {
     if (event.cron === "0 7 * * 1,4") ctx.waitUntil(postDigest(env).catch((e) => console.error(e)));
     else if (event.cron === "0 15 * * 5") ctx.waitUntil(postMainAd(env).catch((e) => console.error(e)));
+    // Разовый первый пост 15.12.2026 (текст одобрен в варианте 0). Удалить cron после публикации.
+    else if (event.cron === "40 12 15 12 *") ctx.waitUntil(postMainAd(env, null, 0).catch((e) => console.error(e)));
     else if (env.AUTO_POSTS === "1") ctx.waitUntil(postSpotlight(env, null, new Date().getUTCHours() < 15 ? "cheap" : "hot").catch((e) => console.error(e)));
   },
   async fetch(request, env) {
@@ -688,7 +690,7 @@ async function postSpotlight(env, chatsOverride, kind) {
 
 // Еженедельная реклама BYO Tickets в основном канале BYO (MAIN_CHANNELS), пятница 18:00 по Минску.
 // Текст меняется по неделям (4 варианта), пример цены берётся из живой афиши.
-async function postMainAd(env, chatsOverride) {
+async function postMainAd(env, chatsOverride, variant) {
   const chats = chatsOverride || String(env.MAIN_CHANNELS || "").split(",").map((x) => x.trim()).filter(Boolean);
   if (!chats.length) return 0;
   const me = await tg(env, "getMe", {});
@@ -728,9 +730,11 @@ async function postMainAd(env, chatsOverride) {
     ["🔥 <b>Куда сходить на этой неделе и не переплатить</b>", "", `Концерты, кино, спорт и стендап в ${cities}+ городах России и Беларуси, у каждого события цены всех касс рядом.`, "",
       hook],
   ];
-  const text = [...variants[week % variants.length], ...tail].filter((x, i, arr) => x !== "" || arr[i - 1] !== "").join("\n");
-  return sendAll(env, chats, { text, parse_mode: "HTML", link_preview_options: { is_disabled: true },
+  const text = [...variants[variant ?? week % variants.length], ...tail].filter((x, i, arr) => x !== "" || arr[i - 1] !== "").join("\n");
+  const sent = await sendAll(env, chats, { text, parse_mode: "HTML", link_preview_options: { is_disabled: true },
     reply_markup: { inline_keyboard: [[{ text: "Открыть BYO Tickets", url: app }]] } }, false);
+  if (sent && !chatsOverride) await env.DB.prepare("INSERT INTO channel_posts (event_id, kind, posted_at) VALUES (0,'main',?)").bind(Date.now()).run();
+  return sent;
 }
 
 // Рекламный пост BYO Tickets (текст из PROMO_TEXT), по желанию с закреплением.
