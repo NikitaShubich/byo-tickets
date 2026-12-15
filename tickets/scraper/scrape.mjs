@@ -58,14 +58,15 @@ async function slot() {
 function release() { active--; const n = queue.shift(); if (n) n(); }
 // Не больше HOST_LIMIT запросов к одному сайту одновременно: Афиша и Кассир иначе отвечают 429.
 const HOST_LIMIT = Number(args.perhost || 4);
+const HOST_LIMITS = { "by.kinoafisha.info": 2 }; // отвечает 403, если спрашивать чаще
 async function hostSlot(h) {
-  while (h.active >= HOST_LIMIT || Date.now() < h.pauseUntil) await new Promise((r) => setTimeout(r, 200));
+  while (h.active >= (HOST_LIMITS[h.name] || HOST_LIMIT) || Date.now() < h.pauseUntil) await new Promise((r) => setTimeout(r, 200));
   h.active++;
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function get(url, tries = 3) {
   const host = new URL(url).host;
-  const h = hosts.get(host) || hosts.set(host, { ok: 0, fail: 0, streak: 0, ms: 0, active: 0, pauseUntil: 0 }).get(host);
+  const h = hosts.get(host) || hosts.set(host, { name: host, ok: 0, fail: 0, streak: 0, ms: 0, active: 0, pauseUntil: 0 }).get(host);
   // Сайт пропускаем, только если он ни разу не ответил (мёртвый поддомен). Живой сайт при ошибках
   // ставим на паузу и пробуем дальше, а не выкидываем.
   const dead = () => h.ok === 0 && h.streak >= 8;
@@ -156,6 +157,8 @@ function classify(title, hint = "", desc = "", venue = "") {
   if (has(/бизнес|предпринимат|форум|конференц|саммит|выставк.{0,20}(франшиз|бизнес)/) || /^(biznes|conference|forum|practicum|business)/.test(hint)) return "business";
   if (has(/стендап|stand ?up|stand-up|открытый микрофон|импровизац|comedy|камеди|юмор/) || hint === "standup") return "standup";
   if (has(/футбол|хоккей|баскетбол|волейбол|гандбол|матч|чемпионат|кубок|теннис|биатлон|фигурн|лига|спорт/) || hint === "sport") return "sport";
+  // «Динамо-Минск vs ЦСКА», «Минчанка – Динамо»: матчи без слова «хоккей» в названии
+  if (has(/\bvs\.?\s|(^|[\s«"])(динамо|цска|ска|спартак|зенит|локомотив|торпедо|авангард|металлург|ак барс|салават|трактор|сибирь|нефтехимик|амур|адмирал|северсталь|витязь|шахт[её]р|минчанка|бате|неман|гомель|юность|ак-барс|хк|фк|вк|бк)[\s»"-]/)) return "sport";
   if (hint === "kids" || has(/детск|для детей|ёлк|елк|дед мороз|новогоднее представлен|кукольн|сказк|мульт/)) return "kids";
   if (hint === "expo" || has(/выставк|экспозиц|музей|галере/)) return "expo";
   if (has(/лекци|мастер-класс|воркшоп|семинар|тренинг/)) return "lecture";
@@ -175,11 +178,14 @@ const SECTION_HINT = { concerts: "", theatre: "theatre", standup: "standup", kid
 
 // ---------- Сборка: одно событие = все продавцы ----------
 const events = new Map();
-const normTitle = (s) => ckey(s).replace(/^(билеты на|концерт|концерт группы|шоу|спектакль|фильм)\s+/, "").replace(/[«»"'`.,:;!?()\[\]–—-]/g, " ").replace(/\s+/g, " ").trim();
+const normTitle = (s) => ckey(s).replace(/\s*\((sub|субтитры)\)\s*$/i, "").replace(/^(билеты на|концерт|концерт группы|шоу|спектакль|фильм)\s+/, "").replace(/[«»"'`.,:;!?()\[\]–—-]/g, " ").replace(/\s+/g, " ").trim();
 // Строки из регулярок и slice() в V8 ссылаются на всю исходную страницу (сотни КБ). Если сохранить
 // такую строку в events, вся страница остаётся в памяти до конца прогона — на ~300 городах это 2+ ГБ
 // и падение «heap out of memory». own() делает независимую копию строки.
 const own = (s) => (typeof s === "string" && s ? Buffer.from(s, "utf8").toString("utf8") : s);
+// Один кинотеатр на разных сайтах пишут по-разному («Arena citу» с русской «у», «Кинотеатр Беларусь»)
+const LOOK = { а: "a", в: "b", е: "e", к: "k", м: "m", н: "h", о: "o", р: "p", с: "c", т: "t", у: "y", х: "x", ё: "e" };
+const sellerKey = (s) => String(s).toLowerCase().replace(/^кинотеатр\s+/, "").replace(/[авекмнорстухё]/g, (c) => LOOK[c]).replace(/[^a-zа-я0-9]/g, "");
 function add(ev, offer) {
   if (!ev.title || !ev.city || !ev.date || !offer.url) return;
   for (const f of ["title", "city", "venue", "date", "image", "description", "category"]) ev[f] = own(ev[f]);
@@ -199,7 +205,8 @@ function add(ev, offer) {
   }
   const price = offer.price > 0 ? Math.round(offer.price * 100) / 100 : null;
   const seller = clean(offer.seller, 80);
-  const same = e.offers.find((o) => o.url === offer.url || o.seller === seller);
+  const sk = sellerKey(seller);
+  const same = e.offers.find((o) => o.url === offer.url || sellerKey(o.seller) === sk);
   if (same) { if (price != null && (same.price == null || price < same.price)) same.price = price; return; }
   e.offers.push({ seller, url: offer.url, price, currency: offer.currency });
 }
@@ -243,7 +250,9 @@ async function afishaCity(slug, cityName) {
     const ld = jsonLdEvents(html).concat();
     let title = (html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/) || [])[1];
     title = clean(title || "", 140).replace(/^Фильм\s+/, "").replace(/\s*\(\d{4}\)$/, "").replace(/\s*[—–-]\s*расписание.*$/i, "");
-    const crumbs = [...html.matchAll(/"name":"Фильм ([^"]+)"/g)];
+    // «Расписание мультфильма в Москве, 12 декабря Кай и Герда…» -> «Кай и Герда…»
+    title = title.replace(/^расписание\s+\S+\s+в\s+[^,]+,\s*\d{1,2}\s+\S+\s+/i, "").replace(/^(мульт)?фильм\s+/i, "");
+    const crumbs = [...html.matchAll(/"name":"(?:Фильм|Мультфильм|Мультсериал|Аниме) ([^"]+)"/g)];
     if (crumbs.length) title = decode(crumbs[0][1]);
     if (!title) return;
     const image = (html.match(/<meta property="og:image" content="([^"]+)"/) || [])[1] || "";
@@ -420,7 +429,52 @@ async function afishaMe() {
   log("afisha.me", n);
 }
 
-const SOURCES = { afisha, kassir, ticketpro, bezkassira, afishame: afishaMe };
+// ---------- Киноафиша Беларуси: все кинотеатры всех городов РБ ----------
+// Город -> список кинотеатров -> расписание кинотеатра на 3–4 дня. По каждому фильму одна кнопка
+// на кинотеатр (ссылка на расписание с покупкой билетов) и минимальная цена за эти дни.
+async function kinoafishaBY() {
+  const KA = "https://by.kinoafisha.info";
+  const html = await get(KA + "/cities/");
+  const cities = new Map();
+  for (const m of html.matchAll(/href="https:\/\/by\.kinoafisha\.info\/([a-z_-]+)\/"[^>]*>([^<]{2,40})</g)) {
+    const name = decode(m[2]).trim();
+    if (["cities", "releases", "en"].includes(m[1]) || /киноафиша|все города|премьеры/i.test(name) || cities.has(m[1])) continue;
+    cities.set(m[1], name);
+  }
+  let cinemas = 0, n = 0;
+  await pmap([...cities], async ([slug, cityName]) => {
+    const list = await get(`${KA}/${slug}/cinema/`);
+    const cs = new Map();
+    for (const m of list.matchAll(new RegExp(`href="https://by\\.kinoafisha\\.info/${slug}/cinema/(\\d+)/"[^>]*class="cinemaList_name"[^>]*>([^<]+)<`, "g")))
+      cs.set(m[1], decode(m[2]).trim());
+    await pmap([...cs], async ([id, cname]) => {
+      const url = `${KA}/${slug}/cinema/${id}/schedule/`;
+      const page = await get(url);
+      if (!page) return;
+      cinemas++;
+      const films = new Map();
+      for (const it of page.split('class="showtimes_item"').slice(1)) {
+        const m = it.match(/class="showtimesMovie_name" href="[^"]*\/movies\/(\d+)\/">([^<]+)</);
+        if (!m) continue;
+        const f = films.get(m[1]) || { title: decode(m[2]).trim(), prices: [], image: "", genre: "" };
+        f.image ||= (it.match(/<img class="picture_image"[^>]*src="([^"]+)"/) || [])[1] || "";
+        f.genre ||= clean((it.match(/showtimesMovie_categories">([^<]*)</) || [])[1] || "");
+        for (const p of it.matchAll(/session_price">\s*(?:от\s*)?([\d.,]+)/g)) f.prices.push(Number(p[1].replace(",", ".")));
+        films.set(m[1], f);
+      }
+      const seller = /кино|cinema|театр|зал/i.test(cname) ? cname : "Кинотеатр " + cname;
+      for (const f of films.values()) {
+        const ps = f.prices.filter((x) => x > 0);
+        add({ title: f.title, category: "movie", city: cityName, venue: "", date: FILM_DATE, image: f.image, description: f.genre },
+          { seller, url, price: ps.length ? Math.min(...ps) : null, currency: "BYN" });
+        n++;
+      }
+    });
+  });
+  log(`kinoafisha.by ${cities.size} cities, ${cinemas} cinemas, ${n} film offers`);
+}
+
+const SOURCES = { afisha, kassir, ticketpro, bezkassira, afishame: afishaMe, kinoafisha: kinoafishaBY };
 
 const t0 = Date.now();
 await pmap(Object.entries(SOURCES).filter(([k]) => !ONLY || ONLY.includes(k)), async ([k, fn]) => {
