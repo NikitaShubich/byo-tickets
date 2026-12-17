@@ -862,8 +862,7 @@ async function webhook(request, env, url) {
         await tg(env, "sendMessage", { chat_id: u.message.chat.id,
           text: "Вопрос по оплате? Напишите сюда, что купили и что не так, администратор ответит." + (env.SUPPORT_CONTACT ? " Связь: " + env.SUPPORT_CONTACT : "") });
       } else if (text.startsWith("/start")) {
-        await tg(env, "sendMessage", { chat_id: u.message.chat.id,
-          text: "BYO Tickets: билеты на концерты, форумы и хакатоны дешевле, плюс барахолка билетов от людей.",
+        await tg(env, "sendMessage", { chat_id: u.message.chat.id, text: WELCOME_TEXT, parse_mode: "HTML",
           reply_markup: { inline_keyboard: [[{ text: "Открыть BYO Tickets", web_app: { url: url.origin } }]] } });
       } else if (u.message.chat.type === "private" && !text.startsWith("/") && !adminIds(env).includes(from.id)) {
         // Любое обычное сообщение боту считаем обращением в поддержку.
@@ -897,6 +896,19 @@ async function supportIn(env, user, text, via) {
   }
 }
 
+// Приветствие на /start (сообщение с кнопкой перед открытием приложения) и описания бота.
+const WELCOME_TEXT =
+  "🎟 <b>BYO Tickets</b>\n" +
+  "Не переплачивай за билеты.\n\n" +
+  "Все кассы России и Беларуси в одном окне, самые дешёвые сверху. " +
+  "Кино, концерты, театр, спорт, стендап и IT, плюс барахолка билетов от людей.";
+// «Что умеет этот бот?» в пустом чате (до 512 символов) и короткое описание в профиле (до 120).
+const BOT_DESCRIPTION =
+  "🎟 BYO Tickets: не переплачивай за билеты.\n\n" +
+  "Все кассы России и Беларуси в одном окне, самые дешёвые сверху. " +
+  "Кино, концерты, театр, спорт, стендап и IT, плюс барахолка билетов от людей.";
+const BOT_SHORT_DESCRIPTION = "Не переплачивай за билеты: все кассы России и Беларуси в одном окне, самые дешёвые сверху.";
+
 async function setup(env, url) {
   if (!env.BOT_TOKEN) return new Response("Добавьте секрет BOT_TOKEN и откройте /api/setup снова", { status: 400 });
   await tg(env, "setWebhook", {
@@ -904,6 +916,8 @@ async function setup(env, url) {
     allowed_updates: ["message", "pre_checkout_query"],
   });
   await tg(env, "setChatMenuButton", { menu_button: { type: "web_app", text: "Билеты", web_app: { url: url.origin } } });
+  await tg(env, "setMyDescription", { description: BOT_DESCRIPTION });
+  await tg(env, "setMyShortDescription", { short_description: BOT_SHORT_DESCRIPTION });
   const me = await tg(env, "getMe", {});
   return new Response(`✅ Готово: бот @${me.username} подключён, кнопка «Билеты» ведёт на ${url.origin}`, {
     headers: { "content-type": "text/plain; charset=utf-8" } });
