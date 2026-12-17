@@ -7,6 +7,7 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="/cities.js"></script>
+<script>try{var _t=localStorage.getItem("byo_theme");if(_t&&_t!=="cream")document.documentElement.setAttribute("data-theme",_t)}catch(e){}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@700;900&family=Golos+Text:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -123,6 +124,86 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
 .sw i{width:22px;height:22px;border-radius:50%;display:block}
 .who{font:900 22px var(--display);text-transform:uppercase;margin:0}
 .city{border:1.5px solid var(--line2);background:transparent;border-radius:999px;padding:5px 11px;font-size:13px;font-weight:600;width:auto;max-width:130px}
+
+/* ---------- Заставка «Веер»: только transform и opacity ---------- */
+#splash{--s:min(19vw,84px);position:fixed;inset:0;z-index:100;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:calc(var(--s)*.6);overflow:hidden}
+#splash .sp-stage{perspective:1100px;perspective-origin:50% 40%}
+#splash .sp-logo{display:flex;align-items:flex-end;gap:calc(var(--s)*.18);transform-style:preserve-3d}
+#splash .sp-sl{position:relative;width:var(--s);height:var(--s);transform-style:preserve-3d}
+#splash .sp-y{top:calc(var(--s)*-.25)}
+#splash .sp-mv{position:absolute;inset:0;transform-style:preserve-3d}
+#splash .sp-sh{position:absolute;left:8%;right:8%;bottom:calc(var(--s)*-.22);height:calc(var(--s)*.12);border-radius:50%;background:var(--ink);opacity:.18}
+#splash .sp-y .sp-sh{bottom:calc(var(--s)*-.47)}
+#splash svg{display:block;width:100%;height:100%;fill:none;stroke:var(--bg);stroke-width:4;stroke-linecap:round;stroke-linejoin:round}
+#splash .sp-f{position:absolute;inset:0;border-radius:16%;background:var(--ink);-webkit-backface-visibility:hidden;backface-visibility:hidden}
+#splash .sp-fr{transform:translateZ(calc(var(--s)/2))}
+#splash .sp-bk{transform:rotateY(180deg) translateZ(calc(var(--s)/2))}
+#splash .sp-rt,#splash .sp-lt{background:#0a090c;background:color-mix(in srgb,var(--ink) 70%,#000)}
+#splash .sp-rt{transform:rotateY(90deg) translateZ(calc(var(--s)/2))}
+#splash .sp-lt{transform:rotateY(-90deg) translateZ(calc(var(--s)/2))}
+#splash .sp-tp{transform:rotateX(90deg) translateZ(calc(var(--s)/2));background:#36313d;background:color-mix(in srgb,var(--ink) 82%,#fff)}
+#splash .sp-bt{transform:rotateX(-90deg) translateZ(calc(var(--s)/2))}
+#splash .sp-fan{position:absolute;inset:0;transform-style:preserve-3d}
+#splash .sp-t{position:absolute;inset:0;border-radius:22%;transform-origin:50% 170%;--n:calc(var(--s)*.125);
+ -webkit-mask:radial-gradient(circle at 0 50%,#0000 var(--n),#000 calc(var(--n) + .5px)) left/51% 100% no-repeat,radial-gradient(circle at 100% 50%,#0000 var(--n),#000 calc(var(--n) + .5px)) right/51% 100% no-repeat;
+ mask:radial-gradient(circle at 0 50%,#0000 var(--n),#000 calc(var(--n) + .5px)) left/51% 100% no-repeat,radial-gradient(circle at 100% 50%,#0000 var(--n),#000 calc(var(--n) + .5px)) right/51% 100% no-repeat;
+ animation:spFan 1.65s .15s cubic-bezier(.3,.7,.3,1) both,spGone .25s 1.75s forwards}
+#splash .sp-top{background:var(--accent);animation:spTop 1.65s .15s cubic-bezier(.3,.7,.3,1) both}
+#splash .sp-top svg{stroke:var(--on-accent)}
+#splash .sp-b .sp-mv,#splash .sp-o .sp-mv{transform-origin:50% 100%;animation:spRise .75s 1.6s cubic-bezier(.3,1.5,.5,1) both}
+#splash .sp-o .sp-mv{animation-delay:1.72s}
+#splash .sp-b .sp-sh,#splash .sp-o .sp-sh{animation:spFade .4s 1.6s both}
+#splash .sp-y .sp-sh{animation:spFade .4s 1.2s both}
+#splash .sp-hop{display:flex;gap:8px;height:calc(var(--s)*.4);align-items:flex-end;animation:spFade .3s 1.9s both}
+#splash .sp-hop i{width:calc(var(--s)*.28);height:calc(var(--s)*.2);border-radius:4px;background:var(--accent);animation:spHop .9s ease-in-out infinite both}
+#splash .sp-hop i:nth-child(2){animation-delay:.14s}#splash .sp-hop i:nth-child(3){animation-delay:.28s}
+#splash.bye .sp-stage{animation:spUp .5s cubic-bezier(.5,0,.8,.4) forwards}
+#splash.bye{animation:spOut .3s .25s forwards}
+@keyframes spFan{0%{transform:translateY(140px) rotate(0);opacity:0}18%{opacity:1;transform:rotate(0)}42%,64%{transform:rotate(var(--r))}90%,100%{transform:rotate(0)}}
+@keyframes spTop{0%{transform:translateY(140px);opacity:0}18%{opacity:1;transform:none}64%{transform:translateY(-8px)}84%{transform:translateY(calc(var(--s)*-.5)) rotateY(180deg)}100%{transform:rotateY(360deg)}}
+@keyframes spGone{to{opacity:0;transform:translateY(16px)}}
+@keyframes spRise{from{transform:rotateX(92deg);opacity:0}30%{opacity:1}}
+@keyframes spFade{from{opacity:0}}
+@keyframes spHop{0%,60%,100%{transform:none}30%{transform:translateY(calc(var(--s)*-.2)) rotate(-8deg)}}
+@keyframes spUp{to{transform:translateY(-38%) scale(.35);opacity:0}}
+@keyframes spOut{to{opacity:0;visibility:hidden}}
+/* Облегчённо: слабый телефон или «уменьшение движения» — плоский логотип без анимаций */
+#splash.lite *{animation:none!important}
+#splash.lite .sp-t:not(.sp-top){display:none}
+#splash.lite.bye{animation:spOut .2s forwards!important}
+
+/* ---------- Карусель событий ---------- */
+.car{margin:16px -16px 0}
+.car-track{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;padding:4px 16px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.car-track::-webkit-scrollbar{display:none}
+.slide{flex:0 0 86%;min-width:0;scroll-snap-align:center;position:relative;border-radius:var(--r);padding:16px;min-height:212px;display:flex;flex-direction:column;gap:10px;
+ background:var(--accent);color:var(--on-accent);transition:transform .35s ease,opacity .35s ease;--n:11px;
+ -webkit-mask:radial-gradient(circle at 0 calc(100% - 71px),#0000 var(--n),#000 calc(var(--n) + .5px)) left/51% 100% no-repeat,radial-gradient(circle at 100% calc(100% - 71px),#0000 var(--n),#000 calc(var(--n) + .5px)) right/51% 100% no-repeat;
+ mask:radial-gradient(circle at 0 calc(100% - 71px),#0000 var(--n),#000 calc(var(--n) + .5px)) left/51% 100% no-repeat,radial-gradient(circle at 100% calc(100% - 71px),#0000 var(--n),#000 calc(var(--n) + .5px)) right/51% 100% no-repeat}
+.slide:only-child{flex-basis:100%}
+.slide:nth-child(3n+2){background:var(--ink);color:var(--bg)}
+.slide:nth-child(3n){background:var(--surface);color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--line)}
+.slide.img{background:#141217 var(--img) center/cover;color:#fff}
+.slide.img::before{content:"";position:absolute;inset:0;border-radius:inherit;background:linear-gradient(180deg,#0000 0,#000a 75%)}
+.slide>*{position:relative}
+.car.on .slide:not(.cur){transform:scale(.94);opacity:.8}
+.slide .k{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;opacity:.85}
+.slide .st{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.slide .t{font:900 27px/.95 var(--display);text-transform:uppercase;letter-spacing:-.02em;margin-top:6px;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.slide .d{font:900 36px/.9 var(--display);text-align:right;flex:none}
+.slide .d small{display:block;font-size:12px;font-weight:700}
+.slide .m{font-size:13px;opacity:.8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.slide .perf{margin-top:auto;border-top:2px dashed currentColor;opacity:.35}
+.slide .buy{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.slide .buy b{font:900 22px var(--display)}
+.slide .buy button{border:0;border-radius:999px;padding:10px 16px;font-weight:700;font-size:14px;cursor:pointer;min-height:40px;background:var(--on-accent);color:var(--accent)}
+.slide:nth-child(3n+2) .buy button{background:var(--bg);color:var(--ink)}
+.slide:nth-child(3n) .buy button{background:var(--accent);color:var(--on-accent)}
+.slide.img .buy button{background:#fff;color:#141217}
+.car-dots{display:flex;justify-content:center;gap:5px;margin-top:10px}
+.car-dots i{width:6px;height:6px;border-radius:3px;background:var(--line2);transition:width .3s,background .3s}
+.car-dots i.on{width:18px;background:var(--accent)}
+@media (prefers-reduced-motion:reduce){.slide,.car-dots i{transition:none}}
 /* Компьютер и планшет: та же вёрстка, шире и в несколько колонок */
 @media (min-width:860px){
   header,.tabs,.chips,main,.searchwrap{max-width:1180px;margin-left:auto;margin-right:auto}
@@ -134,7 +215,10 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
   .hero{font-size:64px}
   main.events{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:0 32px;align-items:start}
   main.events .feat{grid-column:1;grid-row:1 / span 50;position:sticky;top:64px}
-  main.events>:not(.feat){grid-column:2}
+  main.events .car{grid-column:1;grid-row:1 / span 50;position:sticky;top:64px;margin:16px 0 0}
+  main.events .car-track{padding:4px 0}
+  main.events .slide{flex-basis:100%}
+  main.events>:not(.feat):not(.car){grid-column:2}
   main.lots{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:0 16px}
   main.lots .disc,main.lots .empty,main.lots .warn{grid-column:1 / -1}
   .fab{left:50%;right:auto;transform:translateX(-50%);width:420px}
@@ -144,6 +228,31 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
 </style>
 </head>
 <body>
+<!-- Заставка при запуске -->
+<div id="splash" aria-hidden="true"><div class="sp-stage"><div class="sp-logo">
+<div class="sp-sl sp-b"><i class="sp-sh"></i><div class="sp-mv"><i class="sp-f sp-fr"><svg viewBox="0 0 40 40"><path d="M13 10V30M13 10H20.5A5 5 0 0 1 20.5 20H13M13 20H21.5A5 5 0 0 1 21.5 30H13"/></svg></i><i class="sp-f sp-bk"></i><i class="sp-f sp-rt"></i><i class="sp-f sp-lt"></i><i class="sp-f sp-tp"></i><i class="sp-f sp-bt"></i></div></div>
+<div class="sp-sl sp-y"><i class="sp-sh"></i><div class="sp-mv"><div class="sp-fan"><i class="sp-t" style="background:#FFD23F;--r:-38deg"></i><i class="sp-t" style="background:#FF6B4A;--r:-19deg"></i><i class="sp-t" style="background:#3AB2EC;--r:19deg"></i><i class="sp-t" style="background:var(--ink);--r:38deg"></i><div class="sp-t sp-top"><svg viewBox="0 0 40 40"><path d="M12 10L20 20L28 10M20 20V30"/></svg></div></div></div></div>
+<div class="sp-sl sp-o"><i class="sp-sh"></i><div class="sp-mv"><i class="sp-f sp-fr"><svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="9"/></svg></i><i class="sp-f sp-bk"></i><i class="sp-f sp-rt"></i><i class="sp-f sp-lt"></i><i class="sp-f sp-tp"></i><i class="sp-f sp-bt"></i></div></div>
+</div></div><div class="sp-hop"><i></i><i></i><i></i></div></div>
+<script>
+// Заставка висит, пока не загрузится первый список, но не меньше, чем идёт анимация (2,6 с), и не больше 7 с.
+// На слабых телефонах и при «уменьшении движения» — плоский логотип и минимум 0,5 с.
+(function () {
+  var sp = document.getElementById("splash"), t0 = Date.now(), ready = false, gone = false;
+  var lite = false;
+  try { lite = matchMedia("(prefers-reduced-motion: reduce)").matches || (navigator.deviceMemory && navigator.deviceMemory <= 2) || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 2); } catch (e) {}
+  if (lite) sp.className = "lite";
+  var MIN = lite ? 500 : 2600;
+  function hide() {
+    if (gone) return; gone = true;
+    sp.classList.add("bye");
+    setTimeout(function () { if (sp.parentNode) sp.parentNode.removeChild(sp); }, lite ? 250 : 650);
+  }
+  function tryHide() { if (ready) setTimeout(hide, Math.max(0, MIN - (Date.now() - t0))); }
+  window.byoSplashDone = function () { if (!ready) { ready = true; tryHide(); } };
+  setTimeout(hide, 7000);
+})();
+</script>
 <header>
   <div class="top">
     <p class="brand" aria-label="BYO Tickets"><svg class="mark" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="-1 -1 134 52"><g transform="translate(0 10)"><rect width="40" height="40" rx="9" style="fill:var(--ink)"/><path d="M13 10V30M13 10H20.5A5 5 0 0 1 20.5 20H13M13 20H21.5A5 5 0 0 1 21.5 30H13" style="stroke:var(--bg)" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g><g transform="translate(46 0)"><path d="M9 0H31A9 9 0 0 1 40 9V15.0A5 5 0 0 0 40 25.0V31A9 9 0 0 1 31 40H9A9 9 0 0 1 0 31V25.0A5 5 0 0 0 0 15.0V9A9 9 0 0 1 9 0Z" style="fill:var(--accent)"/><path d="M12 10L20 20L28 10M20 20V30" style="stroke:var(--bg)" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g><g transform="translate(92 10)"><rect width="40" height="40" rx="9" style="fill:var(--ink)"/><circle cx="20" cy="20" r="9" style="stroke:var(--bg)" stroke-width="4" fill="none"/></g></svg><span class="word">Tickets</span></p>
@@ -429,7 +538,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
 
   var seq = 0;
   function load() {
-    if (state.tab === "support") return;
+    if (state.tab === "support") { if (window.byoSplashDone) window.byoSplashDone(); return; }
     var my = ++seq;
     var p = new URLSearchParams();
     if ($("q").value.trim()) p.set("q", $("q").value.trim());
@@ -442,10 +551,11 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
     } else { if (state.mine) p.set("mine", "1"); path = "/api/lots?" + p; }
     api(path).then(function (d) {
       if (my !== seq) return;
+      if (window.byoSplashDone) window.byoSplashDone();
       $("list").className = state.tab;
       if (state.tab === "events") { state.events = d.events; renderEvents(d.events); }
       else renderLots(d.lots);
-    }).catch(function (e) { if (my === seq) showEmpty(e.message); });
+    }).catch(function (e) { if (my === seq) showEmpty(e.message); if (window.byoSplashDone) window.byoSplashDone(); });
   }
   function showEmpty(text) { var l = $("list"); l.textContent = ""; l.appendChild(el("p", { class: "empty", text: text })); }
 
@@ -489,22 +599,11 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
     events = perVenue(events);
     if (!events.length) return showEmpty($("city").value.trim() ? "Пока ничего не нашли. Попробуйте другой запрос, раздел или город." : "Выберите город вверху: покажем все события и цены у всех продавцов.");
     var l = $("list"); l.textContent = "";
-    var f = events[0], d = new Date(f.date + "T12:00:00");
-    l.appendChild(el("article", { class: "feat" }, [
-      el("div", { style: "display:flex;justify-content:space-between;gap:12px;align-items:flex-start" }, [
-        el("div", { style: "min-width:0" }, [
-          el("div", { class: "k", text: (f.promoted ? "Рекомендуем" : "Ближайшее") + " · " + catName(f.category) }),
-          el("div", { class: "t", text: f.title }),
-          el("div", { class: "meta", style: "margin-top:6px", text: [f.city, f.venue, f.seller !== f.venue ? f.seller : ""].filter(Boolean).join(" · ") }),
-        ]),
-        el("div", { class: "d" }, [String(d.getDate()), el("small", { text: MON[d.getMonth()] })]),
-      ]),
-      f.image ? el("img", { src: f.image, alt: "", loading: "lazy" }) : null,
-      offersBox(f),
-      adminEdit(f),
-    ]));
+    var slides = pickSlides(events);
+    l.appendChild(carousel(slides));
+    var rest = events.filter(function (e) { return slides.indexOf(e) < 0; });
     var groups = {}, order = [];
-    events.slice(1).forEach(function (e) { if (!groups[e.category]) { groups[e.category] = []; order.push(e.category); } groups[e.category].push(e); });
+    rest.forEach(function (e) { if (!groups[e.category]) { groups[e.category] = []; order.push(e.category); } groups[e.category].push(e); });
     order.forEach(function (cat) {
       l.appendChild(el("h2", { class: "sec", text: catName(cat) }));
       groups[cat].forEach(function (e) {
@@ -523,6 +622,73 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
         wrap.appendChild(row); wrap.appendChild(detail); l.appendChild(wrap);
       });
     });
+  }
+
+
+  // ---------- Карусель событий вверху «Найти билеты» ----------
+  // До 7 разных событий: сначала «Рекомендуем», потом ближайшие; одно событие = один слайд (самый дешёвый продавец).
+  function pickSlides(events) {
+    var seen = {}, out = [];
+    for (var i = 0; i < events.length && out.length < 7; i++) {
+      var e = events[i], k = e.title.toLowerCase() + "|" + e.date;
+      if (seen[k]) continue; seen[k] = 1; out.push(e);
+    }
+    return out;
+  }
+  var carTimer = 0;
+  function carousel(list) {
+    clearInterval(carTimer);
+    var track = el("div", { class: "car-track" });
+    var dots = el("div", { class: "car-dots" });
+    var box = el("section", { class: "car", "aria-label": "Главные события" }, [track, list.length > 1 ? dots : null]);
+    list.forEach(function (e, i) {
+      var d = new Date(e.date + "T12:00:00"), o = e.offers[0];
+      var s = el("article", { class: "slide" + (e.image ? " img" : "") }, [
+        el("div", { class: "st" }, [
+          el("div", { style: "min-width:0" }, [
+            el("div", { class: "k", text: [e.promoted ? "Рекомендуем" : (i === 0 ? "Ближайшее" : ""), catName(e.category)].filter(Boolean).join(" · ") }),
+            el("div", { class: "t", text: e.title }),
+          ]),
+          el("div", { class: "d" }, [String(d.getDate()), el("small", { text: MON[d.getMonth()] })]),
+        ]),
+        el("div", { class: "m", text: [e.city, e.venue, e.seller && e.seller !== e.venue ? e.seller : ""].filter(Boolean).join(" · ") }),
+        el("div", { class: "perf" }),
+        el("div", { class: "buy" }, [
+          el("b", { text: minPrice(e) }),
+          o ? el("button", { onclick: function () { haptic(); openLink(location.origin + "/api/go/" + o.id); } }, ["Купить →"]) : el("span", { class: "m", text: "Ссылки скоро появятся" }),
+        ]),
+      ]);
+      if (e.image && /^https:\/\//.test(e.image)) s.style.setProperty("--img", 'url("' + e.image.replace(/["\\\n]/g, "") + '")');
+      else s.classList.remove("img");
+      track.appendChild(s);
+      dots.appendChild(el("i", {}));
+    });
+    if (list.length < 2) return box;
+    box.classList.add("on");
+    var cur = -1;
+    function mark(i) {
+      if (i === cur) return; cur = i;
+      [].forEach.call(track.children, function (n, j) { n.classList.toggle("cur", j === i); });
+      [].forEach.call(dots.children, function (n, j) { n.classList.toggle("on", j === i); });
+    }
+    mark(0);
+    var onScroll = function () {
+      var w = track.children[0].offsetWidth + 10;
+      mark(Math.max(0, Math.min(list.length - 1, Math.round(track.scrollLeft / w))));
+    };
+    track.addEventListener("scroll", function () { requestAnimationFrame(onScroll); }, { passive: true });
+    // Листается сама раз в 5 с, пока человек не тронул карусель
+    var still = !(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
+    var stop = function () { still = false; clearInterval(carTimer); };
+    track.addEventListener("touchstart", stop, { passive: true });
+    track.addEventListener("pointerdown", stop);
+    if (still) carTimer = setInterval(function () {
+      if (!track.isConnected) return clearInterval(carTimer);
+      if (document.hidden || !still) return;
+      var next = (cur + 1) % list.length, n = track.children[next];
+      track.scrollTo({ left: n.offsetLeft - track.offsetLeft - (track.clientWidth - n.offsetWidth) / 2, behavior: "smooth" });
+    }, 5000);
+    return box;
   }
 
   // ---------- Барахолка ----------
