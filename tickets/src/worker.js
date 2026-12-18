@@ -149,6 +149,26 @@ async function route(request, env, url) {
   }
 
   // ---------- Афиша ----------
+  // Одно событие во всех городах: «Человек-паук» в кино Минска, Москвы, Казани…
+  // Пачку собираем по категории и нормализованному названию (famKey), внутри выбирают город, дату, площадку.
+  if (path === "/api/events/family" && method === "GET") {
+    const title = (url.searchParams.get("title") || "").trim();
+    const cat = url.searchParams.get("cat") || "";
+    const key = famKey(title);
+    if (!key || !cat) return json({ events: [] });
+    // В SQL сужаем по самому длинному слову названия, точное совпадение пачки проверяем famKey.
+    const word = key.split(" ").sort((a, b) => b.length - a.length)[0].slice(0, 20);
+    const like = "%" + word + "%";
+    const { results } = await env.DB.prepare(
+      `SELECT id, title, category, city, venue, date, image, description, promoted_until, ext_key, offers_json, clicks
+       FROM events WHERE date >= ? AND category = ? AND (ext_key IS NULL OR search LIKE ?) ORDER BY date ASC LIMIT 2000`
+    ).bind(today(), cat, like).all();
+    const t = today();
+    const events = results.filter((e) => famKey(e.title) === key).slice(0, 600)
+      .map((e) => ({ ...e, promoted: !!e.promoted_until && e.promoted_until >= t }));
+    await attachOffers(env, events);
+    return json({ events });
+  }
   if (path === "/api/events" && method === "GET") {
     const q = (url.searchParams.get("q") || "").trim();
     const cat = url.searchParams.get("cat") || "";
@@ -179,24 +199,7 @@ async function route(request, env, url) {
       .map((e) => ({ ...e, promoted: !!e.promoted_until && e.promoted_until >= t }))
       .sort((a, b) => (b.promoted - a.promoted) || (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
       .slice(0, 300);
-    if (!events.length) return json({ events: [] });
-    const manual = events.filter((e) => !e.offers_json).map((e) => e.id);
-    const offers = [];
-    for (let i = 0; i < manual.length; i += 90) {
-      const ids = manual.slice(i, i + 90);
-      const { results } = await env.DB.prepare(
-        `SELECT * FROM offers WHERE event_id IN (${ids.map(() => "?").join(",")})
-         ORDER BY price_from IS NULL, price_from ASC`
-      ).bind(...ids).all();
-      offers.push(...results);
-    }
-    for (const e of events) {
-      if (e.offers_json) {
-        e.offers = JSON.parse(e.offers_json).map((o, i) => ({ id: `a/${e.id}/${i}`, event_id: e.id, seller: o.seller, url: o.url,
-          price_from: o.price, currency: o.currency, clicks: i === 0 ? e.clicks : 0 }));
-      } else e.offers = offers.filter((o) => o.event_id === e.id);
-      delete e.offers_json; delete e.ext_key;
-    }
+    await attachOffers(env, events);
     return json({ events });
   }
 
@@ -244,7 +247,7 @@ async function route(request, env, url) {
 
   m = path.match(/^\/api\/events\/(\d+)$/);
   if (m && method === "GET") {
-    const ev = await env.DB.prepare("SELECT id, title, city FROM events WHERE id = ?").bind(Number(m[1])).first();
+    const ev = await env.DB.prepare("SELECT id, title, city, category, venue, date FROM events WHERE id = ?").bind(Number(m[1])).first();
     if (!ev) throw new HttpError(404, "Событие не найдено");
     return json(ev);
   }
@@ -981,6 +984,35 @@ async function body(request) {
 }
 const str = (v, max) => String(v ?? "").trim().slice(0, max);
 const num = (v) => Number(String(v ?? "").replace(",", "."));
+// Продавцы для списка событий: ручные из таблицы offers, автосбор из offers_json. Дешёвые первыми.
+async function attachOffers(env, events) {
+  if (!events.length) return;
+  const manual = events.filter((e) => !e.offers_json).map((e) => e.id);
+  const offers = [];
+  for (let i = 0; i < manual.length; i += 90) {
+    const ids = manual.slice(i, i + 90);
+    const { results } = await env.DB.prepare(
+      `SELECT * FROM offers WHERE event_id IN (${ids.map(() => "?").join(",")})
+       ORDER BY price_from IS NULL, price_from ASC`
+    ).bind(...ids).all();
+    offers.push(...results);
+  }
+  for (const e of events) {
+    if (e.offers_json) {
+      e.offers = JSON.parse(e.offers_json).map((o, i) => ({ id: `a/${e.id}/${i}`, event_id: e.id, seller: o.seller, url: o.url,
+        price_from: o.price, currency: o.currency, clicks: i === 0 ? e.clicks : 0 }));
+    } else e.offers = offers.filter((o) => o.event_id === e.id);
+    delete e.offers_json; delete e.ext_key;
+  }
+  for (const e of events) e.offers.sort((a, b) => (a.price_from == null) - (b.price_from == null) || (a.price_from || 0) - (b.price_from || 0));
+}
+
+// Ключ пачки: регистр, ё, кавычки и знаки, «фильм/концерт/спектакль» в начале, (sub) в конце не важны.
+function famKey(title) {
+  return norm(title).replace(/\s*\((sub|субтитры)\)\s*$/i, "").replace(/^(билеты на|концерт группы|концерт|шоу|спектакль|фильм)\s+/, "")
+    .replace(/[«»"'`.,:;!?()\[\]–—-]/g, " ").replace(/\s+/g, " ").trim();
+}
+
 const norm = (v) => String(v || "").toLowerCase().replace(/ё/g, "е");
 // Событие «Вся Россия» / «Вся Беларусь» (кино в прокате и т.п.) показываем при любом выбранном городе.
 const NATIONWIDE = /^вся /i;

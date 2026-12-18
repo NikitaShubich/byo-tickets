@@ -125,6 +125,23 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
 .who{font:900 22px var(--display);text-transform:uppercase;margin:0}
 .city{border:1.5px solid var(--line2);background:transparent;border-radius:999px;padding:5px 11px;font-size:13px;font-weight:600;width:auto;max-width:130px}
 
+/* ---------- Пачка события: город → дата → площадка → продавцы ---------- */
+.row-ev .cnt{display:block;font-size:12px;font-weight:500;color:var(--muted);text-align:right}
+#fam-sheet .box{max-height:94vh;min-height:60vh}
+.fam-head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.fam-head h2{margin:2px 0 4px;font:900 28px/1 var(--display);text-transform:uppercase;overflow-wrap:anywhere}
+.fam-step{margin-top:18px}
+.fam-step h3{display:flex;align-items:center;gap:8px;margin:0 0 8px;font:900 16px var(--display);text-transform:uppercase}
+.fam-step h3 b{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--ink);color:var(--bg);font-size:12px}
+.pick{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}.pick::-webkit-scrollbar{display:none}
+.pk{flex:none;min-width:88px;padding:8px 12px;border-radius:14px;border:1.5px solid var(--line);background:var(--surface);text-align:left;cursor:pointer}
+.pk b{display:block;font-weight:700;font-size:14px;white-space:nowrap}.pk span{font-size:12px;color:var(--muted);white-space:nowrap}
+.pk.on{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}.pk.on span{color:inherit;opacity:.85}
+.ven{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:12px 12px 4px;margin-bottom:10px}
+.ven header{display:flex;justify-content:space-between;gap:8px;font-weight:700;padding:0 2px}
+.ven header span{color:var(--muted);font-weight:500;font-size:13px;white-space:nowrap}
+.ven .offers{margin-top:8px}
+
 /* ---------- Заставка «Веер»: только transform и opacity ---------- */
 #splash{--s:min(19vw,84px);position:fixed;inset:0;z-index:100;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:calc(var(--s)*.6);overflow:hidden}
 #splash .sp-stage{perspective:1100px;perspective-origin:50% 40%}
@@ -252,6 +269,15 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
 <div class="sp-sl sp-y"><i class="sp-sh"></i><div class="sp-mv"><div class="sp-fan"><i class="sp-t" style="background:#FFD23F;--r:-38deg"></i><i class="sp-t" style="background:#FF6B4A;--r:-19deg"></i><i class="sp-t" style="background:#3AB2EC;--r:19deg"></i><i class="sp-t" style="background:var(--ink);--r:38deg"></i><div class="sp-t sp-top"><svg viewBox="0 0 40 40"><path d="M12 10L20 20L28 10M20 20V30"/></svg></div></div></div></div>
 <div class="sp-sl sp-o"><i class="sp-sh"></i><div class="sp-mv"><i class="sp-f sp-fr"><svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="9"/></svg></i><i class="sp-f sp-bk"></i><i class="sp-f sp-rt"></i><i class="sp-f sp-lt"></i><i class="sp-f sp-tp"></i><i class="sp-f sp-bt"></i></div></div>
 </div></div><div class="sp-hop"><i></i><i></i><i></i></div></div>
+<!-- Пачка события: одно событие во всех городах и на всех площадках -->
+<div class="sheet" id="fam-sheet"><div class="box">
+  <div class="fam-head">
+    <div style="min-width:0"><p class="meta" id="f-cat" style="margin:0"></p><h2 id="f-title"></h2><p class="meta" id="f-sum" style="margin:0"></p></div>
+    <button class="icon-btn" data-close aria-label="Закрыть">✕</button>
+  </div>
+  <div id="f-body"></div>
+</div></div>
+
 <script>
 // Заставка висит, пока не загрузится первый список, но не меньше, чем идёт анимация (2,6 с), и не больше 7 с.
 // На слабых телефонах и при «уменьшении движения» — плоский логотип и минимум 0,5 с.
@@ -603,45 +629,128 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
       el("span", { class: "meta", text: "переходов: " + e.offers.reduce(function (n, o) { return n + (o.clicks || 0); }, 0) }),
     ]);
   }
-  // Во всех разделах одна карточка = событие + площадка или сайт продажи, в ней одна ссылка.
-  // Событие у нескольких продавцов (кинотеатров, касс) повторяется, дешёвые идут первыми.
-  function perVenue(events) {
-    var out = [];
+  // Пачки: одно событие = одна карточка, даже если оно идёт на многих площадках, в разных датах и городах.
+  // Город, дату, площадку и продавца выбирают внутри (openFamily). Ключ пачки = категория + famKey(название).
+  function famKey(t) {
+    return String(t || "").toLowerCase().replace(/ё/g, "е").replace(/\s*\((sub|субтитры)\)\s*$/i, "")
+      .replace(/^(билеты на|концерт группы|концерт|шоу|спектакль|фильм)\s+/, "")
+      .replace(/[«»"'`.,:;!?()\[\]–—-]/g, " ").replace(/\s+/g, " ").trim();
+  }
+  function cheapest(evs) {
+    var best = null;
+    evs.forEach(function (e) { e.offers.forEach(function (o) { if (o.price_from != null && (!best || o.price_from < best.price_from)) best = o; }); });
+    return best;
+  }
+  function families(events) {
+    var map = {}, out = [];
     events.forEach(function (e) {
-      if (!e.offers.length) { out.push(e); return; }
-      e.offers.forEach(function (o) { out.push(Object.assign({}, e, { seller: o.seller, offers: [o] })); });
+      var k = e.category + "|" + famKey(e.title);
+      if (!map[k]) { map[k] = { key: k, title: e.title, category: e.category, promoted: false, events: [] }; out.push(map[k]); }
+      map[k].events.push(e); if (e.promoted) map[k].promoted = true;
     });
     return out;
   }
+  function nPlural(n, a, b, c) { return n + " " + plural(n, a, b, c); }
+  function famPlaces(evs) {
+    var seen = {};
+    evs.forEach(function (e) { e.offers.forEach(function (o) { seen[(e.city + "|" + (e.venue || o.seller)).toLowerCase()] = 1; }); if (!e.offers.length) seen[(e.city + "|" + e.venue).toLowerCase()] = 1; });
+    return Object.keys(seen).length;
+  }
   function renderEvents(events) {
-    events = perVenue(events);
     if (!events.length) return showEmpty($("city").value.trim() ? "Пока ничего не нашли. Попробуйте другой запрос, раздел или город." : "Выберите город вверху: покажем все события и цены у всех продавцов.");
     var l = $("list"); l.textContent = "";
+    var fams = families(events);
     var slides = pickSlides(events);
     l.appendChild(carousel(slides));
-    var rest = events.filter(function (e) { return slides.indexOf(e) < 0; });
     var groups = {}, order = [];
-    rest.forEach(function (e) { if (!groups[e.category]) { groups[e.category] = []; order.push(e.category); } groups[e.category].push(e); });
+    fams.forEach(function (f) { if (!groups[f.category]) { groups[f.category] = []; order.push(f.category); } groups[f.category].push(f); });
     order.forEach(function (cat) {
       l.appendChild(el("h2", { class: "sec", text: catName(cat) }));
-      groups[cat].forEach(function (e) {
-        var dd = new Date(e.date + "T12:00:00");
-        var wrap = el("div", {});
-        var detail = el("div", { hidden: "" }, [
-          e.description ? el("p", { class: "meta", style: "margin:0 0 4px", text: e.description }) : null,
-          offersBox(e), adminEdit(e),
-        ]);
-        var row = el("button", { class: "row-ev", onclick: function () { detail.hidden = !detail.hidden; row.classList.toggle("open", !detail.hidden); haptic(); } }, [
+      groups[cat].forEach(function (f) {
+        var e = f.events[0], dd = new Date(e.date + "T12:00:00"), best = cheapest(f.events);
+        var places = famPlaces(f.events), dates = {}; f.events.forEach(function (x) { dates[x.date] = 1; });
+        var nd = Object.keys(dates).length;
+        var where = places > 1 ? nPlural(places, "площадка", "площадки", "площадок") : [e.venue || (e.offers[0] && e.offers[0].seller), e.city].filter(Boolean).join(" · ");
+        var when = e.category === "movie" ? "в кино" : nd > 1 ? nPlural(nd, "дата", "даты", "дат") : dd.getDate() + " " + MON[dd.getMonth()].toLowerCase();
+        l.appendChild(el("button", { class: "row-ev", onclick: function () { haptic(); openFamily(f); } }, [
           el("span", { class: "n", text: String(dd.getDate()).padStart(2, "0") }),
-          el("span", { class: "i" }, [el("b", {}, [e.promoted ? el("span", { class: "badge", text: "Реклама" }) : null, e.title]),
-            el("span", { class: "meta", text: [(e.category === "movie" ? "в кино до " + dd.getDate() + " " : "") + MON[dd.getMonth()].toLowerCase(), e.city, e.venue, e.seller !== e.venue ? e.seller : ""].filter(Boolean).join(" · ") })]),
-          el("span", { class: "p", text: minPrice(e) }),
-        ]);
-        wrap.appendChild(row); wrap.appendChild(detail); l.appendChild(wrap);
+          el("span", { class: "i" }, [el("b", {}, [f.promoted ? el("span", { class: "badge", text: "Реклама" }) : null, f.title]),
+            el("span", { class: "meta", text: [when, where].join(" · ") })]),
+          el("span", { class: "p" }, [best ? (places > 1 || f.events[0].offers.length > 1 ? "от " : "") + money(best.price_from, best.currency) : "", el("span", { class: "cnt", text: "выбрать →" })]),
+        ]));
       });
     });
   }
 
+  // ---------- Пачка: город → дата → площадка → где купить ----------
+  var fam = null, famSeq = 0;
+  function openFamily(f) {
+    fam = { title: f.title, category: f.category, events: f.events.slice(), city: f.events[0].city, date: null, loading: true };
+    $("f-cat").textContent = catName(f.category); $("f-title").textContent = f.title;
+    paintFamily(); openSheet("fam-sheet"); $("fam-sheet").querySelector(".box").scrollTop = 0;
+    var my = ++famSeq;
+    api("/api/events/family?" + new URLSearchParams({ title: f.title, cat: f.category })).then(function (d) {
+      if (my !== famSeq || !fam) return;
+      var have = {}; fam.events.forEach(function (e) { have[e.id] = 1; });
+      (d.events || []).forEach(function (e) { if (!have[e.id]) fam.events.push(e); });
+      fam.loading = false; paintFamily();
+    }).catch(function () { if (my === famSeq && fam) { fam.loading = false; paintFamily(); } });
+  }
+  function pk(title, sub, on, click) { return el("button", { class: "pk" + (on ? " on" : ""), onclick: function () { haptic(); click(); } }, [el("b", { text: title }), el("span", { text: sub })]); }
+  function fromText(evs) { var b = cheapest(evs); return b ? "от " + money(b.price_from, b.currency) : "цена на сайте"; }
+  function paintFamily() {
+    var f = fam, box = $("f-body"); box.textContent = "";
+    var byCity = {}, cities = [];
+    f.events.forEach(function (e) { if (!byCity[e.city]) { byCity[e.city] = []; cities.push(e.city); } byCity[e.city].push(e); });
+    var mine = $("city").value.trim().toLowerCase();
+    cities.sort(function (a, b) { return (b.toLowerCase() === mine) - (a.toLowerCase() === mine) || byCity[b].length - byCity[a].length || a.localeCompare(b, "ru"); });
+    if (!byCity[f.city]) f.city = cities[0];
+    $("f-sum").textContent = (f.loading ? "Ищем в других городах…" : "Идёт в " + nPlural(cities.length, "городе", "городах", "городах"));
+    box.appendChild(el("section", { class: "fam-step" }, [el("h3", {}, [el("b", { text: "1" }), "Город"]),
+      el("div", { class: "pick" }, cities.map(function (c) { return pk(c, fromText(byCity[c]), c === f.city, function () { f.city = c; f.date = null; paintFamily(); }); }))]));
+    var inCity = byCity[f.city] || [], byDate = {}, dates = [];
+    inCity.forEach(function (e) { if (!byDate[e.date]) { byDate[e.date] = []; dates.push(e.date); } byDate[e.date].push(e); });
+    dates.sort();
+    if (!byDate[f.date]) f.date = dates[0];
+    var step = 2;
+    if (dates.length > 1 && f.category !== "movie") {
+      box.appendChild(el("section", { class: "fam-step" }, [el("h3", {}, [el("b", { text: String(step++) }), "Дата"]),
+        el("div", { class: "pick" }, dates.map(function (d) { var x = new Date(d + "T12:00:00"); return pk(x.toLocaleDateString("ru-RU", { weekday: "short", day: "numeric", month: "short" }), fromText(byDate[d]), d === f.date, function () { f.date = d; paintFamily(); }); }))]));
+    }
+    var evs = f.category === "movie" ? inCity : (byDate[f.date] || []);
+    // Площадки: у кино площадка = кинотеатр-продавец, у остального = venue события. Внутри продавцы, дешёвые первыми.
+    var vens = {}, vlist = [];
+    evs.forEach(function (e) {
+      var put = function (name, o) { var k = name.toLowerCase(); if (!vens[k]) { vens[k] = { name: name, events: [], offers: [] }; vlist.push(vens[k]); } if (o) vens[k].offers.push({ e: e, o: o }); if (vens[k].events.indexOf(e) < 0) vens[k].events.push(e); };
+      if (!e.offers.length) put(e.venue || "Площадка уточняется", null);
+      e.offers.forEach(function (o) { put(e.venue || o.seller, o); });
+    });
+    vlist.forEach(function (v) { v.offers.sort(function (a, b) { return (a.o.price_from == null) - (b.o.price_from == null) || (a.o.price_from || 0) - (b.o.price_from || 0); }); });
+    vlist.sort(function (a, b) { var x = a.offers[0], y = b.offers[0]; var px = x && x.o.price_from != null ? x.o.price_from : Infinity, py = y && y.o.price_from != null ? y.o.price_from : Infinity; return px - py; });
+    var label = f.category === "movie" || f.category === "filmfest" ? "Кинотеатр и где купить" : "Площадка и где купить";
+    var sec = el("section", { class: "fam-step" }, [el("h3", {}, [el("b", { text: String(step) }), label])]);
+    var bestAll = cheapest(evs);
+    vlist.forEach(function (v) {
+      var top = v.offers[0], ob = el("div", { class: "offers" });
+      v.offers.forEach(function (x, i) {
+        var isBest = bestAll && x.o === bestAll && vlist.length + v.offers.length > 2;
+        ob.appendChild(el("button", { class: "offer" + (i === 0 ? " best" : ""), onclick: function () { openLink(location.origin + "/api/go/" + x.o.id); } }, [
+          el("span", {}, [x.o.seller === v.name ? "Купить билеты" : x.o.seller, isBest ? el("span", { class: "tag", text: "ДЕШЕВЛЕ ВСЕГО" }) : null]),
+          el("span", { text: (x.o.price_from != null ? money(x.o.price_from, x.o.currency) + " " : "") + "→" }),
+        ]));
+      });
+      if (!v.offers.length) ob.appendChild(el("p", { class: "meta", style: "padding:12px;margin:0", text: "Ссылки скоро появятся" }));
+      var e0 = v.events[0];
+      sec.appendChild(el("div", { class: "ven" }, [
+        el("header", {}, [v.name, el("span", { text: top && top.o.price_from != null ? (v.offers.length > 1 ? "от " : "") + money(top.o.price_from, top.o.currency) : "" })]),
+        e0.description && v.events.length === 1 && vlist.length === 1 ? el("p", { class: "meta", style: "margin:6px 2px 0", text: e0.description }) : null,
+        ob,
+        cfg.admin ? el("div", {}, v.events.map(adminEdit)) : null,
+      ]));
+    });
+    if (!vlist.length) sec.appendChild(el("p", { class: "meta", text: "Здесь пока пусто" }));
+    box.appendChild(sec);
+  }
 
   // ---------- Карусель событий вверху «Найти билеты» ----------
   // До 7 разных событий: сначала «Рекомендуем», потом ближайшие; одно событие = один слайд (самый дешёвый продавец).
@@ -1019,6 +1128,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
       // Открыли из поста в канале: показываем это событие во всех кассах.
       api("/api/events/" + tg.initDataUnsafe.start_param.slice(1)).then(function (ev) {
         $("city").value = ev.city; $("q").value = ev.title;
+        if (ev && ev.title) { if (!Array.isArray(ev.offers)) ev.offers = []; openFamily({ title: ev.title, category: ev.category, events: [ev] }); }
       }).catch(function () {}).then(function () { renderChips(); renderFab(); load(); });
     } else { renderChips(); renderFab(); load(); }
   }).catch(function (e) { showEmpty(e.message); });
