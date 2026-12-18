@@ -122,6 +122,16 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
 .btn.small{padding:7px 10px;font-size:13px;background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--ink)}
 .sw{height:44px;border-radius:10px;display:flex;align-items:flex-end;padding:6px}
 .sw i{width:22px;height:22px;border-radius:50%;display:block}
+.ref{margin-top:18px;padding:14px;border-radius:14px;background:color-mix(in srgb,var(--accent) 10%,transparent);border:1px solid color-mix(in srgb,var(--accent) 30%,transparent)}
+.ref h3{margin:0 0 4px;font:900 17px var(--display);text-transform:uppercase}
+.ref p{margin:4px 0;font-size:14px}
+.ref .stats{display:flex;gap:8px;margin:10px 0}
+.ref .stats div{flex:1;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:8px;text-align:center;font-size:12px;color:var(--muted)}
+.ref .stats b{display:block;font:900 20px var(--display);color:var(--ink)}
+.ref .lv{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.ref .lv span{font-size:12px;padding:3px 8px;border-radius:20px;border:1px solid var(--line);color:var(--muted)}
+.ref .lv span.on{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.rbadge{display:inline-block;font-size:11px;font-weight:700;padding:1px 6px;border-radius:6px;margin-left:4px;background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent)}
 .who{font:900 22px var(--display);text-transform:uppercase;margin:0}
 .city{border:1.5px solid var(--line2);background:transparent;border-radius:999px;padding:5px 11px;font-size:13px;font-weight:600;width:auto;max-width:130px}
 
@@ -340,6 +350,14 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
       <button class="btn small ghost" id="p-main-me">Реклама для канала BYO мне в бот</button>
     </div>
     <p class="hint">Подборка уходит сама по понедельникам и четвергам в 10:00.</p>
+  </div>
+  <div class="ref" id="p-ref" hidden>
+    <h3>Пригласи друга</h3>
+    <p>За каждого нового друга по твоей ссылке: бесплатный буст лота (наверх барахолки на <span id="ref-days">3</span> дн.). Пригласи 1, 3 и 10 друзей, чтобы получить бейдж у своих объявлений.</p>
+    <div class="stats"><div><b id="ref-inv">0</b>друзей</div><div><b id="ref-cr">0</b>бустов</div><div><b id="ref-badge" style="font-size:14px;line-height:24px">—</b>бейдж</div></div>
+    <p class="meta" id="ref-next"></p>
+    <div class="lv" id="ref-lv"></div>
+    <div class="actions" style="margin-top:10px"><button class="btn" id="ref-share">Поделиться ссылкой</button><button class="btn ghost" id="ref-copy">Копировать</button></div>
   </div>
   <label style="margin-top:18px">Цветовая тема</label>
   <div class="themes" id="themes"></div>
@@ -864,7 +882,9 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
       }
       if (!own) actions.push(el("button", { class: "btn", text: "Написать", onclick: function () { openTg(x.username); } }));
       var now = Date.now(), boosted = x.boosted_until > now, hl = x.highlight_until > now;
-      var promo = own && x.status === "active" && cfg.payments ? el("div", { class: "promo-row" }, [
+      var credits = cfg.referral ? cfg.referral.credits : 0;
+      var promo = own && x.status === "active" && (cfg.payments || credits) ? el("div", { class: "promo-row" }, [
+        credits ? el("button", { class: "btn small", text: "Бесплатно наверх · осталось " + credits, onclick: function () { freeBoost(x.id); } }) : null,
         el("button", { class: "btn small", text: (boosted ? "Продлить наверху" : "Поднять наверх") + " · " + cfg.boost.stars + " ⭐", onclick: function () { buy("boost:" + x.id); } }),
         el("button", { class: "btn small", text: (hl ? "Продлить выделение" : "Выделить цветом") + " · " + cfg.highlight.stars + " ⭐", onclick: function () { buy("highlight:" + x.id); } }),
       ]) : null;
@@ -884,7 +904,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
           own ? el("button", { class: "rate", onclick: function () { openSeller(x.user_id, x.username); } },
                   ["Ваш лот" + (x.status === "sold" ? " · продано" : "") + " · "].concat(rateLabel(x)))
               : el("button", { class: "rate", onclick: function () { openSeller(x.user_id, x.username); } },
-                  ["@" + x.username + " · "].concat(rateLabel(x))),
+                  ["@" + x.username, x.badge ? el("span", { class: "rbadge", text: x.badge }) : null, " · "].concat(rateLabel(x))),
           el("div", { class: "toggle" }, actions),
         ]),
         promo,
@@ -1070,8 +1090,44 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
     $("p-user").textContent = u ? (u.username ? "@" + u.username : "Задайте username в Telegram, чтобы продавать билеты") : "Откройте BYO Tickets в Telegram, чтобы продавать билеты";
     $("p-mylots").hidden = !u;
     $("p-admin").hidden = !cfg.admin;
+    paintReferral();
     openSheet("profile-sheet"); haptic();
+    if (u) api("/api/config").then(function (c) { cfg.referral = c.referral; paintReferral(); }).catch(function () {});
   };
+
+  // ---------- Рефералка ----------
+  function paintReferral() {
+    var r = cfg.referral;
+    $("p-ref").hidden = !(r && r.link);
+    if (!r || !r.link) return;
+    $("ref-days").textContent = r.boostDays;
+    $("ref-inv").textContent = r.invited;
+    $("ref-cr").textContent = r.credits;
+    $("ref-badge").textContent = r.badge || "—";
+    $("ref-next").textContent = r.next ? "До бейджа «" + r.next.name + "» осталось пригласить: " + (r.next.min - r.invited) : "Все бейджи собраны. Спасибо!";
+    var lv = $("ref-lv"); lv.textContent = "";
+    r.levels.forEach(function (b) { lv.appendChild(el("span", { class: r.invited >= b.min ? "on" : "", text: b.min + " · " + b.name })); });
+  }
+  var REF_TEXT = "Все кассы России и Беларуси в одном окне: сравни цены на билеты и не переплачивай. Открывай BYO Tickets:";
+  $("ref-share").onclick = function () {
+    var r = cfg.referral; if (!r || !r.link) return;
+    var share = "https://t.me/share/url?url=" + encodeURIComponent(r.link) + "&text=" + encodeURIComponent(REF_TEXT);
+    if (tg && tg.openTelegramLink) tg.openTelegramLink(share); else openLink(share);
+    haptic();
+  };
+  $("ref-copy").onclick = function () {
+    var r = cfg.referral; if (!r || !r.link) return;
+    var done = function () { alertMsg("Ссылка скопирована"); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(r.link).then(done, function () { alertMsg(r.link); });
+    else alertMsg(r.link);
+  };
+  function freeBoost(id) {
+    api("/api/lots/" + id + "/free-boost", { method: "POST" }).then(function () {
+      try { tg.HapticFeedback.notificationOccurred("success"); } catch (e) {}
+      if (cfg.referral) cfg.referral.credits = Math.max(0, cfg.referral.credits - 1);
+      load();
+    }).catch(function (e) { alertMsg(e.message); });
+  }
   $("p-mylots").onclick = function () { closeSheets(); setTab("lots"); state.mine = true; renderChips(); load(); };
 
   // Покупка за Telegram Stars: счёт создаёт сервер, оплату подтверждает вебхук бота.
