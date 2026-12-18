@@ -58,14 +58,17 @@ const INIT_DATA_TTL = 24 * 3600; // сек
 export default {
   // Cron (wrangler.jsonc → triggers): еженедельная подборка событий в каналы.
   // Один cron на всё (у бесплатного аккаунта Cloudflare лимит на число cron-триггеров), время UTC:
-  // пн/чт 07:00 — подборка; 09:00 и 13:00 — «Где дешевле», 16:00 — «Событие» (если AUTO_POSTS = "1");
+  // пн 07:00 — «Топ-5 событий недели», чт 07:00 — «Куда сходить на выходных»;
+  // 09:00 и 13:00 — «Где дешевле», 16:00 — «Горящие билеты» (если AUTO_POSTS = "1");
   // пт 15:00 — реклама в основном канале BYO (MAIN_CHANNELS).
   async scheduled(event, env, ctx) {
     const d = new Date(event.scheduledTime || Date.now()), h = d.getUTCHours(), wd = d.getUTCDay();
     const run = (p) => ctx.waitUntil(p.catch((e) => console.error(e)));
-    if (h === 7 && (wd === 1 || wd === 4)) run(postDigest(env));
+    if (h === 7 && wd === 1) run(postList(env, null, "top"));
+    if (h === 7 && wd === 4) run(postList(env, null, "weekend"));
     if (h === 15 && wd === 5) run(postMainAd(env));
-    if ((h === 9 || h === 13 || h === 16) && env.AUTO_POSTS === "1") run(postSpotlight(env, null, h < 15 ? "cheap" : "hot"));
+    if ((h === 9 || h === 13) && env.AUTO_POSTS === "1") run(postSpotlight(env, null, "cheap"));
+    if (h === 16 && env.AUTO_POSTS === "1") run(postList(env, null, "burning"));
     // Разовый первый пост в основной канал 15.12.2026 (одобренный вариант 0).
     if (h === 13 && d.toISOString().slice(0, 10) === "2026-12-15") run(postMainAd(env, null, 0));
   },
@@ -282,6 +285,7 @@ async function route(request, env, url) {
     // preview: пост приходит только админу в чат с ботом, в канал не уходит.
     const sent = b.kind === "digest" ? await postDigest(env)
       : b.kind === "main" ? await postMainAd(env, b.preview ? [user.id] : null)
+      : LIST_KINDS[b.kind] ? await postList(env, b.preview ? [user.id] : null, b.kind)
       : b.kind === "cheap" || b.kind === "hot" ? await postSpotlight(env, b.preview ? [user.id] : null, b.kind)
       : await postPromo(env, b.pin !== false);
     return json({ ok: true, sent });
@@ -692,6 +696,78 @@ async function postSpotlight(env, chatsOverride, kind) {
     ] } }, false);
   if (sent && !chatsOverride) await env.DB.prepare("INSERT INTO channel_posts (event_id, kind, posted_at) VALUES (?,?,?)")
     .bind(e.id, kind, Date.now()).run();
+  return sent;
+}
+
+// Списки для канала: «Топ-5 событий недели» (пн), «Куда сходить на выходных» (чт), «Горящие билеты» (каждый вечер).
+// В каждом пункте название — ссылка прямо в шторку события в BYO Tickets (startapp=e<id>).
+// Отбор: «Рекомендуем» первыми, потом по кликам и числу продавцов; разные города и разделы, без повторов названий.
+const GROUP_EMOJI = { music: "🎵", biz: "💼", tech: "💻", show: "🎤", sport: "🏟", cinema: "🎬", culture: "🎭", life: "🎉" };
+const LIST_KINDS = {
+  top: { title: "🗓 <b>Топ-5 событий недели</b>", lead: "Самое интересное в Минске, Москве и Петербурге на ближайшие 7 дней." },
+  weekend: { title: "🎉 <b>Куда сходить на выходных</b>", lead: "Пять идей на пятницу, субботу и воскресенье." },
+  burning: { title: "🔥 <b>Горящие билеты: сегодня и завтра</b>", lead: "Ещё можно успеть. Цены сравнили у всех продавцов." },
+};
+function listRange(kind) {
+  const now = new Date(Date.now() + 3 * 3600 * 1000), wd = now.getUTCDay();
+  const day = (n) => new Date(now.getTime() + n * DAY).toISOString().slice(0, 10);
+  if (kind === "burning") return [day(0), day(1)];
+  if (kind === "weekend") return wd === 0 ? [day(0), day(0)] : wd === 6 ? [day(0), day(1)] : [day(5 - wd), day(7 - wd)];
+  return [day(0), day(6)];
+}
+const whenLabel = (d) => d === today() ? "Сегодня" : d === new Date(Date.now() + 3 * 3600 * 1000 + DAY).toISOString().slice(0, 10) ? "Завтра" : ruDate(d);
+async function postList(env, chatsOverride, kind) {
+  const chats = chatsOverride || promoChannels(env);
+  if (!chats.length) throw new HttpError(400, "Не заданы PROMO_CHANNELS или CHANNEL_ID");
+  const k = LIST_KINDS[kind];
+  const [from, to] = listRange(kind);
+  const t = today();
+  const { results } = await env.DB.prepare(
+    `SELECT * FROM events e WHERE date >= ? AND date <= ? AND title NOT LIKE 'Расписание %'
+       AND (promoted_until >= ? OR city_key IN (${DIGEST_CITIES.map(() => "?").join(",")}) OR ext_key IS NULL)
+       AND NOT EXISTS (SELECT 1 FROM channel_posts p WHERE p.event_id = e.id AND p.kind = ? AND p.posted_at > ?)
+     ORDER BY (promoted_until >= ?) DESC, clicks DESC, json_array_length(COALESCE(offers_json, '[]')) DESC, date ASC LIMIT 400`
+  ).bind(from, to, t, ...DIGEST_CITIES, kind, Date.now() - (kind === "burning" ? 3 : 6) * DAY, t).all();
+  const groupOf = Object.fromEntries(CATEGORIES.map((c) => [c.id, c.group]));
+  const cands = [];
+  for (const e of results) {
+    const offers = (await eventOffers(env, e)).filter((o) => o.price_from > 0);
+    if (!offers.length) continue;
+    const promoted = e.promoted_until >= t;
+    cands.push({ e, lo: offers[0], n: offers.length, group: groupOf[e.category] || "life",
+      score: (promoted ? 1e9 : 0) + (e.clicks || 0) * 10 + Math.min(offers.length, 8) * 3 + Math.random() * 4 });
+    if (cands.length >= 120) break;
+  }
+  cands.sort((a, b) => b.score - a.score);
+  // Сначала строго: по 2 на город и раздел, кино не больше одного; потом добираем без ограничений.
+  const picked = [], fams = new Set();
+  for (const strict of [true, false]) {
+    for (const c of cands) {
+      if (picked.length >= 5) break;
+      const fk = famKey(c.e.title);
+      if (fams.has(fk)) continue;
+      if (strict && (picked.filter((p) => p.e.city === c.e.city).length >= 2
+        || picked.filter((p) => p.group === c.group).length >= (c.group === "cinema" ? 1 : 2))) continue;
+      fams.add(fk); picked.push(c);
+    }
+  }
+  if (!picked.length) return 0;
+  picked.sort((a, b) => (a.e.date < b.e.date ? -1 : a.e.date > b.e.date ? 1 : 0));
+  const me = await tg(env, "getMe", {});
+  const open = (id) => `https://t.me/${me.username}?startapp=e${id}`;
+  const text = [k.title, k.lead, ""];
+  picked.forEach((c, i) => {
+    const e = c.e, where = [e.city, e.venue].filter(Boolean).join(", ");
+    text.push(`${i + 1}. ${GROUP_EMOJI[c.group] || "🎟"} <a href="${esc(open(e.id))}"><b>${esc(e.title)}</b></a>`);
+    text.push(`${whenLabel(e.date)} · ${esc(where)} · от <b>${fmtPrice(c.lo.price_from, c.lo.currency)}</b>` +
+      (c.n > 1 ? ` (${c.n} продавц${c.n < 5 ? "а" : "ов"})` : ""));
+    text.push("");
+  });
+  text.push("Жми на название: откроется событие с ценами всех касс, самые дешёвые сверху 👇");
+  const sent = await sendAll(env, chats, { text: text.join("\n"), parse_mode: "HTML", link_preview_options: { is_disabled: true },
+    reply_markup: { inline_keyboard: [[{ text: "Открыть BYO Tickets", url: `https://t.me/${me.username}?startapp` }]] } }, false);
+  if (sent && !chatsOverride) await env.DB.batch(picked.map((c) =>
+    env.DB.prepare("INSERT INTO channel_posts (event_id, kind, posted_at) VALUES (?,?,?)").bind(c.e.id, kind, Date.now())));
   return sent;
 }
 
