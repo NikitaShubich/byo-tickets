@@ -4,8 +4,10 @@
 // Вход: mini-app присылает Telegram.WebApp.initData в заголовке X-Init-Data,
 // воркер проверяет подпись токеном бота (секрет BOT_TOKEN) и берёт оттуда id и @username.
 
+import { site } from "./site.js";
+
 // Тип события (group) -> разделы (category). Фильтр в mini-app: сначала тип, потом раздел.
-const GROUPS = [
+export const GROUPS = [
   { id: "music", name: "Музыка" },
   { id: "biz", name: "Бизнес и финансы" },
   { id: "tech", name: "IT и хакатоны" },
@@ -15,7 +17,7 @@ const GROUPS = [
   { id: "culture", name: "Культура" },
   { id: "life", name: "Город и тусовки" },
 ];
-const CATEGORIES = [
+export const CATEGORIES = [
   { id: "rap", group: "music", name: "Рэп и хип-хоп" },
   { id: "pop", group: "music", name: "Поп и эстрада" },
   { id: "rock", group: "music", name: "Рок и альтернатива" },
@@ -69,9 +71,17 @@ export default {
     // Разовый первый пост в основной канал 15.12.2026 (одобренный вариант 0).
     if (h === 13 && d.toISOString().slice(0, 10) === "2026-12-15") run(postMainAd(env, null, 0));
   },
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
+    // Сайт: страницы для поисковиков (/, /e/<id>, /city/<город>, sitemap, robots) — в site.js, остальное статика.
+    if (!url.pathname.startsWith("/api/")) {
+      try {
+        return (await site(request, env, ctx, url)) || env.ASSETS.fetch(request);
+      } catch (e) {
+        console.error(e);
+        return env.ASSETS.fetch(request);
+      }
+    }
     try {
       return await route(request, env, url);
     } catch (e) {
@@ -111,7 +121,7 @@ async function route(request, env, url) {
     await env.DB.prepare("UPDATE offers SET clicks = clicks + 1 WHERE id = ?").bind(Number(go[1])).run();
     return Response.redirect(o.url, 302);
   }
-  const user = await auth(request, env); // null, если не из Telegram
+  const user = await auth(request, env); // null: не из Telegram и не вошёл на сайте
   const admin = !!user && adminIds(env).includes(user.id);
 
   if (path === "/api/config" && method === "GET") {
@@ -127,17 +137,18 @@ async function route(request, env, url) {
       channelUrl: env.CHANNEL_URL || "",
       payments: !!env.BOT_TOKEN,
       user: user && { id: user.id, username: user.username || "", first_name: user.first_name || "" },
+      botUsername: await botUsername(env),
       admin,
     });
   }
 
   // ---------- Поддержка ----------
   if (path === "/api/support" && method === "GET") {
-    if (!user) throw new HttpError(401, "Откройте приложение в Telegram");
+    if (!user) throw new HttpError(401, "Войдите через Telegram");
     return json({ messages: await supportThread(env, user.id) });
   }
   if (path === "/api/support" && method === "POST") {
-    if (!user) throw new HttpError(401, "Откройте приложение в Telegram");
+    if (!user) throw new HttpError(401, "Войдите через Telegram");
     const b = await body(request);
     const text = String(b.text || "").trim().slice(0, 2000);
     if (text.length < 3) throw new HttpError(400, "Напишите чуть подробнее");
@@ -154,20 +165,7 @@ async function route(request, env, url) {
   if (path === "/api/events/family" && method === "GET") {
     const title = (url.searchParams.get("title") || "").trim();
     const cat = url.searchParams.get("cat") || "";
-    const key = famKey(title);
-    if (!key || !cat) return json({ events: [] });
-    // В SQL сужаем по самому длинному слову названия, точное совпадение пачки проверяем famKey.
-    const word = key.split(" ").sort((a, b) => b.length - a.length)[0].slice(0, 20);
-    const like = "%" + word + "%";
-    const { results } = await env.DB.prepare(
-      `SELECT id, title, category, city, venue, date, image, description, promoted_until, ext_key, offers_json, clicks
-       FROM events WHERE date >= ? AND category = ? AND (ext_key IS NULL OR search LIKE ?) ORDER BY date ASC LIMIT 2000`
-    ).bind(today(), cat, like).all();
-    const t = today();
-    const events = results.filter((e) => famKey(e.title) === key).slice(0, 600)
-      .map((e) => ({ ...e, promoted: !!e.promoted_until && e.promoted_until >= t }));
-    await attachOffers(env, events);
-    return json({ events });
+    return json({ events: await familyEvents(env, title, cat) });
   }
   if (path === "/api/events" && method === "GET") {
     const q = (url.searchParams.get("q") || "").trim();
@@ -289,7 +287,7 @@ async function route(request, env, url) {
 
   // ---------- Оплата Stars ----------
   if (path === "/api/pay" && method === "POST") {
-    if (!user) throw new HttpError(401, "Откройте приложение в Telegram");
+    if (!user) throw new HttpError(401, "Войдите через Telegram");
     const b = await body(request);
     const item = await priceItem(env, String(b.item || ""), user, true);
     const link = await tg(env, "createInvoiceLink", {
@@ -308,7 +306,7 @@ async function route(request, env, url) {
     const where = [];
     const args = [];
     if (mine) {
-      if (!user) throw new HttpError(401, "Откройте приложение в Telegram");
+      if (!user) throw new HttpError(401, "Войдите через Telegram");
       where.push("user_id = ?"); args.push(user.id);
     } else {
       where.push("status = 'active'");
@@ -326,7 +324,7 @@ async function route(request, env, url) {
   }
 
   if (path === "/api/lots" && method === "POST") {
-    if (!user) throw new HttpError(401, "Откройте приложение в Telegram, чтобы продать билет");
+    if (!user) throw new HttpError(401, "Войдите через Telegram, чтобы продать билет");
     if (!user.username) throw new HttpError(400, "Задайте username в настройках Telegram: по нему покупатели вам напишут");
     const b = await body(request);
     if (b.agree !== true) throw new HttpError(400, "Подтвердите, что продаёте билет как физическое лицо и отвечаете за него");
@@ -343,7 +341,7 @@ async function route(request, env, url) {
 
   m = path.match(/^\/api\/lots\/(\d+)$/);
   if (m && (method === "PATCH" || method === "DELETE")) {
-    if (!user) throw new HttpError(401, "Откройте приложение в Telegram");
+    if (!user) throw new HttpError(401, "Войдите через Telegram");
     const id = Number(m[1]);
     const lot = await env.DB.prepare("SELECT user_id FROM lots WHERE id = ?").bind(id).first();
     if (!lot) throw new HttpError(404, "Лот не найден");
@@ -390,7 +388,7 @@ async function route(request, env, url) {
 
   m = path.match(/^\/api\/sellers\/(\d+)\/reviews$/);
   if (m && method === "POST") {
-    if (!user) throw new HttpError(401, "Откройте приложение в Telegram, чтобы оценить продавца");
+    if (!user) throw new HttpError(401, "Войдите через Telegram, чтобы оценить продавца");
     if (!user.username) throw new HttpError(400, "Задайте username в настройках Telegram, чтобы оставлять отзывы");
     const sid = Number(m[1]);
     if (sid === user.id) throw new HttpError(400, "Нельзя оценить самого себя");
@@ -410,7 +408,7 @@ async function route(request, env, url) {
 
   m = path.match(/^\/api\/reviews\/(\d+)$/);
   if (m && method === "DELETE") {
-    if (!user) throw new HttpError(401, "Откройте приложение в Telegram");
+    if (!user) throw new HttpError(401, "Войдите через Telegram");
     const r = await env.DB.prepare("SELECT author_id FROM reviews WHERE id = ?").bind(Number(m[1])).first();
     if (!r) throw new HttpError(404, "Отзыв не найден");
     if (r.author_id !== user.id && !admin) throw new HttpError(403, "Это не ваш отзыв");
@@ -937,12 +935,13 @@ async function tg(env, method, payload) {
   if (!d.ok) throw new HttpError(502, "Telegram: " + (d.description || r.status));
   return d.result;
 }
-const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+export const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 // ---------- Telegram initData ----------
 async function auth(request, env) {
   const initData = request.headers.get("X-Init-Data");
-  if (!initData || !env.BOT_TOKEN) return null;
+  if (!initData) return webLogin(request, env);
+  if (!env.BOT_TOKEN) return null;
   const params = new URLSearchParams(initData);
   const hash = params.get("hash");
   if (!hash) return null;
@@ -959,6 +958,33 @@ async function auth(request, env) {
   } catch {
     return null;
   }
+}
+
+// Вход на сайте (вне Telegram): Telegram Login Widget. Браузер присылает данные виджета в X-Tg-Login
+// (JSON, encodeURIComponent). Подпись: HMAC-SHA256(строка проверки, SHA256(BOT_TOKEN)).
+// Виджет работает только на домене, который указан боту в @BotFather → /setdomain.
+const WEB_LOGIN_TTL = 30 * 24 * 3600; // сек
+async function webLogin(request, env) {
+  const raw = request.headers.get("X-Tg-Login");
+  if (!raw || !env.BOT_TOKEN) return null;
+  let d;
+  try { d = JSON.parse(decodeURIComponent(raw)); } catch { return null; }
+  if (!d || typeof d !== "object" || !d.hash || !d.id) return null;
+  const check = Object.keys(d).filter((k) => k !== "hash" && d[k] != null).sort().map((k) => `${k}=${d[k]}`).join("\n");
+  const enc = new TextEncoder();
+  const secret = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(env.BOT_TOKEN)));
+  const sig = hex(await hmac(secret, enc.encode(check)));
+  if (!timingSafeEqual(sig, String(d.hash))) return null;
+  if (Date.now() / 1000 - Number(d.auth_date || 0) > WEB_LOGIN_TTL) return null;
+  return { id: Number(d.id), username: d.username || "", first_name: d.first_name || "" };
+}
+
+// @username бота (для виджета входа и ссылок «Открыть в Telegram»), запоминаем на время жизни воркера.
+let botNameMemo = "";
+export async function botUsername(env) {
+  if (botNameMemo || !env.BOT_TOKEN) return botNameMemo || env.BOT_USERNAME || "";
+  try { botNameMemo = (await tg(env, "getMe", {})).username || ""; } catch { /* без имени */ }
+  return botNameMemo || env.BOT_USERNAME || "";
 }
 
 async function hmac(keyBytes, data) {
@@ -985,7 +1011,7 @@ async function body(request) {
 const str = (v, max) => String(v ?? "").trim().slice(0, max);
 const num = (v) => Number(String(v ?? "").replace(",", "."));
 // Продавцы для списка событий: ручные из таблицы offers, автосбор из offers_json. Дешёвые первыми.
-async function attachOffers(env, events) {
+export async function attachOffers(env, events) {
   if (!events.length) return;
   const manual = events.filter((e) => !e.offers_json).map((e) => e.id);
   const offers = [];
@@ -1007,17 +1033,35 @@ async function attachOffers(env, events) {
   for (const e of events) e.offers.sort((a, b) => (a.price_from == null) - (b.price_from == null) || (a.price_from || 0) - (b.price_from || 0));
 }
 
+// Все будущие события пачки (одно событие во всех городах), с продавцами. Нужны API и страницам сайта.
+export async function familyEvents(env, title, cat) {
+  const key = famKey(title);
+  if (!key || !cat) return [];
+  // В SQL сужаем по самому длинному слову названия, точное совпадение пачки проверяем famKey.
+  const word = key.split(" ").sort((a, b) => b.length - a.length)[0].slice(0, 20);
+  const like = "%" + word + "%";
+  const { results } = await env.DB.prepare(
+    `SELECT id, title, category, city, venue, date, image, description, promoted_until, ext_key, offers_json, clicks
+     FROM events WHERE date >= ? AND category = ? AND (ext_key IS NULL OR search LIKE ?) ORDER BY date ASC LIMIT 2000`
+  ).bind(today(), cat, like).all();
+  const t = today();
+  const events = results.filter((e) => famKey(e.title) === key).slice(0, 600)
+    .map((e) => ({ ...e, promoted: !!e.promoted_until && e.promoted_until >= t }));
+  await attachOffers(env, events);
+  return events;
+}
+
 // Ключ пачки: регистр, ё, кавычки и знаки, «фильм/концерт/спектакль» в начале, (sub) в конце не важны.
-function famKey(title) {
+export function famKey(title) {
   return norm(title).replace(/\s*\((sub|субтитры)\)\s*$/i, "").replace(/^(билеты на|концерт группы|концерт|шоу|спектакль|фильм)\s+/, "")
     .replace(/[«»"'`.,:;!?()\[\]–—-]/g, " ").replace(/\s+/g, " ").trim();
 }
 
-const norm = (v) => String(v || "").toLowerCase().replace(/ё/g, "е");
+export const norm = (v) => String(v || "").toLowerCase().replace(/ё/g, "е");
 // Событие «Вся Россия» / «Вся Беларусь» (кино в прокате и т.п.) показываем при любом выбранном городе.
 const NATIONWIDE = /^вся /i;
 const match = (needle, ...fields) => !needle || fields.some((f) => norm(f).includes(norm(needle)));
 const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
 const isHttpUrl = (s) => /^https:\/\/[^\s]+$/i.test(s);
 const adminIds = (env) => String(env.ADMIN_IDS || "").split(",").map((s) => Number(s.trim())).filter(Boolean);
-const today = () => new Date(Date.now() + 3 * 3600 * 1000).toISOString().slice(0, 10); // Минск/Москва, UTC+3
+export const today = () => new Date(Date.now() + 3 * 3600 * 1000).toISOString().slice(0, 10); // Минск/Москва, UTC+3

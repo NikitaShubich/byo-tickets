@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>BYO Tickets</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/og.png">
+<meta name="theme-color" content="#F3EFE6">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="/cities.js"></script>
 <script>try{var _t=localStorage.getItem("byo_theme");if(_t&&_t!=="cream")document.documentElement.setAttribute("data-theme",_t)}catch(e){}</script>
@@ -222,6 +225,13 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
 .car-dots i{width:6px;height:6px;border-radius:3px;background:var(--line2);transition:width .3s,background .3s;cursor:pointer}
 .car-dots i.on{width:18px;background:var(--accent)}
 @media (prefers-reduced-motion:reduce){.slide,.car-dots i{transition:none}}
+/* Сайт: готовый HTML для поисковиков, пока приложение не загрузило список */
+.ssr{padding:4px 2px 24px}.ssr h1{font:900 28px/1.05 var(--display);text-transform:uppercase;margin:8px 0 10px}
+.ssr h2{font:700 18px/1.2 var(--display);text-transform:uppercase;margin:22px 0 8px}.ssr h3{font-size:16px;margin:14px 0 4px}
+.ssr ul{margin:0;padding-left:18px}.ssr li{margin:4px 0}.ssr a{color:var(--accent)}
+.ssr-cities{display:flex;flex-wrap:wrap;gap:6px 14px;padding:0!important;list-style:none}
+.web-only{display:none}.is-web .web-only{display:block}
+#p-login{margin-top:14px;min-height:40px}
 /* Компьютер и планшет: та же вёрстка, шире и в несколько колонок */
 @media (min-width:860px){
   header,.tabs,.chips,main,.searchwrap{max-width:1180px;margin-left:auto;margin-right:auto}
@@ -287,6 +297,13 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
   try { lite = matchMedia("(prefers-reduced-motion: reduce)").matches || (navigator.deviceMemory && navigator.deviceMemory <= 2) || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 2); } catch (e) {}
   if (lite) sp.className = "lite";
   var MIN = lite ? 500 : 2600;
+  // На сайте (не в Telegram) заставка показывается один раз за сеанс браузера, дальше страницы открываются сразу.
+  var inTg = !!(window.Telegram && Telegram.WebApp && Telegram.WebApp.initData);
+  if (!inTg) {
+    document.documentElement.classList.add("is-web");
+    var seen = false; try { seen = sessionStorage.getItem("byo_splash") === "1"; sessionStorage.setItem("byo_splash", "1"); } catch (e) {}
+    if (seen) { sp.parentNode.removeChild(sp); window.byoSplashDone = function () {}; return; }
+  }
   function hide() {
     if (gone) return; gone = true;
     sp.classList.add("bye");
@@ -325,6 +342,10 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
   <p class="who" id="p-name"></p>
   <p class="meta" id="p-user" style="margin:4px 0 0"></p>
   <div class="actions" style="margin-top:12px"><button class="btn" id="p-mylots">Мои лоты</button><button class="btn ghost" id="p-channel" hidden>Наш канал</button></div>
+  <div class="web-only" id="p-web">
+    <div id="p-login"></div>
+    <div class="actions" style="margin-top:10px;flex-wrap:wrap"><button class="btn ghost" id="p-open-tg">Открыть в Telegram</button><button class="btn ghost" id="p-logout" hidden>Выйти</button></div>
+  </div>
   <div id="p-admin" hidden>
     <label style="margin-top:18px">Продвижение в каналах (админ)</label>
     <div class="actions" style="margin-top:6px;flex-wrap:wrap">
@@ -421,9 +442,13 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
 <script>
 (function () {
   "use strict";
-  var tg = window.Telegram && Telegram.WebApp;
+  // В Telegram (есть initData) — mini-app. Иначе это сайт: вход через виджет Telegram, ссылки в новых вкладках.
+  var tg = window.Telegram && Telegram.WebApp && Telegram.WebApp.initData ? Telegram.WebApp : null;
   if (tg) { tg.ready(); tg.expand();  }
   var initData = (tg && tg.initData) || "";
+  var WEB_LOGIN_KEY = "byo_tg_login";
+  var webLogin = ""; try { webLogin = (!tg && localStorage.getItem(WEB_LOGIN_KEY)) || ""; } catch (e) {}
+  var BOOT = window.BYO_BOOT || {};
   // Полный экран в Telegram (Bot API 8.0+): на телефоне и на компьютере
   try { if (tg && tg.isVersionAtLeast && tg.isVersionAtLeast("8.0") && !tg.isFullscreen) tg.requestFullscreen(); } catch (e) {}
   (function fillCities() {
@@ -440,6 +465,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
   function api(path, opts) {
     opts = opts || {};
     var headers = { "X-Init-Data": initData };
+    if (!initData && webLogin) headers["X-Tg-Login"] = webLogin;
     if (opts.body) headers["content-type"] = "application/json";
     return fetch(path, { method: opts.method || "GET", headers: headers, body: opts.body ? JSON.stringify(opts.body) : undefined })
       .then(function (r) {
@@ -509,7 +535,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
       sub.hidden = true;
       [["Все лоты", false], ["Мои лоты", true]].forEach(function (p) {
         box.appendChild(chip(p[0], state.mine === p[1], function () {
-          if (p[1] && !cfg.user) return alertMsg("Откройте приложение в Telegram, чтобы видеть свои лоты");
+          if (p[1] && !cfg.user) return needLogin("чтобы видеть свои лоты");
           state.mine = p[1]; renderChips(); load(); haptic();
         }));
       });
@@ -522,6 +548,11 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
     else fab.hidden = true;
   }
   function alertMsg(m) { if (tg && tg.showAlert) tg.showAlert(m); else alert(m); }
+  // Нужен вход: в Telegram он есть всегда, на сайте открываем профиль с кнопкой «Войти через Telegram».
+  function needLogin(why) {
+    if (tg) return alertMsg("Обновите Telegram и откройте BYO Tickets ещё раз, " + why);
+    alertMsg("Войдите через Telegram, " + why); $("profile-btn").onclick();
+  }
 
   var timer;
   function debounced() { clearTimeout(timer); timer = setTimeout(load, 250); }
@@ -567,7 +598,12 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
           el("small", { text: (m.from_admin ? "Поддержка · " : "") + d.toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) })]));
       });
     }
-    if (!cfg.user) { ta.disabled = true; send.disabled = true; hist.appendChild(el("p", { class: "empty", text: "Откройте приложение в Telegram, чтобы написать в поддержку." })); return; }
+    if (!cfg.user) {
+      ta.disabled = true; send.disabled = true;
+      hist.appendChild(el("p", { class: "empty", text: "Войдите через Telegram, чтобы написать в поддержку: ответ придёт в чат с ботом." }));
+      if (!tg) hist.appendChild(el("div", { class: "actions" }, [el("button", { class: "btn", text: "Войти", onclick: function () { $("profile-btn").onclick(); } })]));
+      return;
+    }
     api("/api/support").then(function (d) { if (state.tab === "support") paint(d.messages); }).catch(function () {});
     send.onclick = function () {
       var text = ta.value.trim();
@@ -685,13 +721,16 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
   // ---------- Пачка: город → дата → площадка → где купить ----------
   var fam = null, famSeq = 0;
   function openFamily(f) {
-    fam = { title: f.title, category: f.category, events: f.events.slice(), city: f.events[0].city, date: null, loading: true };
+    fam = { id: f.events[0].id, title: f.title, category: f.category, events: f.events.slice(), city: f.events[0].city, date: null, loading: true };
+    famUrl(fam.id);
     $("f-cat").textContent = catName(f.category); $("f-title").textContent = f.title;
     paintFamily(); openSheet("fam-sheet"); $("fam-sheet").querySelector(".box").scrollTop = 0;
     var my = ++famSeq;
     api("/api/events/family?" + new URLSearchParams({ title: f.title, cat: f.category })).then(function (d) {
       if (my !== famSeq || !fam) return;
-      var have = {}; fam.events.forEach(function (e) { have[e.id] = 1; });
+      // Версия с сервера полнее (у события из ссылки /e/<id> нет продавцов), поэтому заменяем ею.
+      var srv = {}; (d.events || []).forEach(function (e) { srv[e.id] = e; });
+      var have = {}; fam.events = fam.events.map(function (e) { have[e.id] = 1; return srv[e.id] || e; });
       (d.events || []).forEach(function (e) { if (!have[e.id]) fam.events.push(e); });
       fam.loading = false; paintFamily();
     }).catch(function () { if (my === famSeq && fam) { fam.loading = false; paintFamily(); } });
@@ -911,7 +950,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
     $("s-write").hidden = me;
     $("s-write").onclick = function () { openTg(username); };
     $("s-form").hidden = me || !cfg.user;
-    if (!cfg.user) $("s-hint").textContent = "Оценить продавца можно в приложении в Telegram.";
+    if (!cfg.user) $("s-hint").textContent = "Чтобы оценить продавца, войдите через Telegram (Профиль).";
     paintStars();
     openSheet("seller-sheet");
     api("/api/sellers/" + id).then(function (d) {
@@ -948,13 +987,16 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
 
   // ---------- Формы ----------
   function openSheet(id) { $(id).classList.add("open"); }
-  function closeSheets() { document.querySelectorAll(".sheet").forEach(function (s) { s.classList.remove("open"); }); }
+  function closeSheets() {
+    if ($("fam-sheet").classList.contains("open")) famUrlBack();
+    document.querySelectorAll(".sheet").forEach(function (s) { s.classList.remove("open"); });
+  }
   document.querySelectorAll("[data-close]").forEach(function (b) { b.onclick = closeSheets; });
   document.querySelectorAll(".sheet").forEach(function (s) { s.addEventListener("click", function (e) { if (e.target === s) closeSheets(); }); });
 
   $("fab").onclick = function () {
     if (state.tab === "events") return openEvent(null);
-    if (!cfg.user) return alertMsg("Откройте BYO Tickets в Telegram, чтобы продать билет");
+    if (!cfg.user) return needLogin("чтобы продать билет");
     if (!cfg.user.username) return alertMsg("Задайте username в настройках Telegram: по нему покупатели вам напишут");
     $("l-err").textContent = "";
     openSheet("lot-sheet");
@@ -1067,7 +1109,8 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
   $("profile-btn").onclick = function () {
     var u = cfg.user;
     $("p-name").textContent = u ? (u.first_name || "Вы") : "Гость";
-    $("p-user").textContent = u ? (u.username ? "@" + u.username : "Задайте username в Telegram, чтобы продавать билеты") : "Откройте BYO Tickets в Telegram, чтобы продавать билеты";
+    $("p-user").textContent = u ? (u.username ? "@" + u.username : "Задайте username в Telegram, чтобы продавать билеты") : "Войдите через Telegram, чтобы продавать билеты и писать в поддержку";
+    if (!tg) paintLogin();
     $("p-mylots").hidden = !u;
     $("p-admin").hidden = !cfg.admin;
     openSheet("profile-sheet"); haptic();
@@ -1076,8 +1119,13 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
 
   // Покупка за Telegram Stars: счёт создаёт сервер, оплату подтверждает вебхук бота.
   function buy(item, done) {
-    if (!cfg.user) return alertMsg("Откройте BYO Tickets в Telegram, чтобы оплатить звёздами");
-    if (!tg || !tg.openInvoice) return alertMsg("Обновите Telegram, чтобы оплатить звёздами");
+    if (!tg) {
+      // Звёзды Telegram оплачиваются только внутри Telegram: открываем там приложение.
+      alertMsg("Оплата звёздами работает в приложении BYO Tickets в Telegram. Откроем его.");
+      return openBot("");
+    }
+    if (!cfg.user) return needLogin("чтобы оплатить звёздами");
+    if (!tg.openInvoice) return alertMsg("Обновите Telegram, чтобы оплатить звёздами");
     api("/api/pay", { method: "POST", body: { item: item } }).then(function (d) {
       tg.openInvoice(d.link, function (status) {
         if (status !== "paid") return;
@@ -1108,6 +1156,43 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
   $("p-main-me").onclick = function () { promo("main", true); };
   $("p-channel").onclick = function () { if (cfg.channelUrl) openTg(cfg.channelUrl.replace(/^https:\/\/t\.me\//, "")); };
 
+  // ---------- Сайт: вход через Telegram, ссылки, адрес страницы ----------
+  function openBot(param) {
+    var u = "https://t.me/" + (cfg.botUsername || "byoticketsbot") + "?startapp" + (param ? "=" + param : "");
+    window.open(u, "_blank", "noopener");
+  }
+  $("p-open-tg").onclick = function () { openBot(fam && fam.id ? "e" + fam.id : ""); };
+  $("p-logout").onclick = function () {
+    try { localStorage.removeItem(WEB_LOGIN_KEY); } catch (e) {}
+    webLogin = ""; location.reload();
+  };
+  // Виджет Telegram Login: работает только на домене, привязанном к боту в @BotFather (/setdomain).
+  window.byoTgAuth = function (u) {
+    webLogin = encodeURIComponent(JSON.stringify(u));
+    try { localStorage.setItem(WEB_LOGIN_KEY, webLogin); } catch (e) {}
+    api("/api/config").then(function (c) {
+      cfg.user = c.user; cfg.admin = c.admin; cfg.ownedThemes = c.ownedThemes;
+      if (!cfg.user) { webLogin = ""; return alertMsg("Не получилось войти. Попробуйте ещё раз."); }
+      closeSheets(); renderFab(); renderChips(); if (state.tab === "support") renderSupport();
+    }).catch(function (e) { alertMsg(e.message); });
+  };
+  function paintLogin() {
+    var box = $("p-login");
+    $("p-logout").hidden = !cfg.user;
+    box.hidden = !!cfg.user;
+    if (cfg.user || box.firstChild || !cfg.botUsername) return;
+    var s = document.createElement("script");
+    s.async = true; s.src = "https://telegram.org/js/telegram-widget.js?22";
+    s.setAttribute("data-telegram-login", cfg.botUsername);
+    s.setAttribute("data-size", "large"); s.setAttribute("data-radius", "14");
+    s.setAttribute("data-onauth", "byoTgAuth(user)"); s.setAttribute("data-request-access", "write");
+    box.appendChild(s);
+  }
+  // Открытое событие = адрес /e/<id>: ссылкой можно поделиться, «назад» закрывает шторку.
+  var pagePath = location.pathname + location.search;
+  function famUrl(id) { if (tg || !id) return; try { history.replaceState(null, "", "/e/" + id); } catch (e) {} }
+  function famUrlBack() { if (tg) return; try { if (location.pathname.indexOf("/e/") === 0) history.replaceState(null, "", /^\/e\//.test(pagePath) ? "/" : pagePath); } catch (e) {} }
+
   // ---------- Старт ----------
   api("/api/config").then(function (c) {
     cfg = c;
@@ -1122,11 +1207,21 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
     $("l-hint").textContent = cfg.allowAboveFace
       ? "Покупатель напишет вам в Telegram. Деньги и билет передаёте напрямую, BYO в сделке не участвует."
       : "Цена не выше номинала: в России перепродажа дороже номинала запрещена. Покупатель напишет вам в Telegram, BYO в сделке не участвует.";
-    if (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param === "sell") setTab("lots");
-    else if (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param === "support") setTab("support");
-    else if (tg && tg.initDataUnsafe && /^e\d+$/.test(tg.initDataUnsafe.start_param || "")) {
-      // Открыли из поста в канале: показываем это событие во всех кассах.
-      api("/api/events/" + tg.initDataUnsafe.start_param.slice(1)).then(function (ev) {
+    // Откуда открыли: start_param в Telegram, на сайте — адрес страницы (/e/<id>, /city/<город>, ?q=, #sell, #support).
+    var start = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || "";
+    if (!tg) {
+      var pm = location.pathname.match(/^\/e\/(\d+)/);
+      if (pm) start = "e" + pm[1];
+      else if (location.hash === "#sell" || location.hash === "#support") start = location.hash.slice(1);
+      if (BOOT.city && !pm) $("city").value = BOOT.city;
+      var qp = new URLSearchParams(location.search).get("q");
+      if (qp) $("q").value = qp;
+    }
+    if (start === "sell") setTab("lots");
+    else if (start === "support") setTab("support");
+    else if (/^e\d+$/.test(start)) {
+      // Открыли из поста в канале или по ссылке на событие: показываем это событие во всех кассах.
+      api("/api/events/" + start.slice(1)).then(function (ev) {
         $("city").value = ev.city; $("q").value = ev.title;
         if (ev && ev.title) { if (!Array.isArray(ev.offers)) ev.offers = []; openFamily({ title: ev.title, category: ev.category, events: [ev] }); }
       }).catch(function () {}).then(function () { renderChips(); renderFab(); load(); });

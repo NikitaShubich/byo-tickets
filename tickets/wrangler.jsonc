@@ -9,7 +9,12 @@
   // и посты о событиях каждый день: 12:00 и 16:00 «Где дешевле», 19:00 «Событие» по Минску (если AUTO_POSTS = "1")
   // и реклама в основном канале BYO по пятницам в 18:00 по Минску (MAIN_CHANNELS)
   "triggers": { "crons": ["0 7,9,13,15,16 * * *"] },
-  "assets": { "directory": "./public", "run_worker_first": ["/api/*"] },
+  // Сайт: главная, страницы событий и городов, карты сайта собирает воркер (src/site.js), остальное — статика.
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/", "/e/*", "/city/*", "/sitemap*", "/robots.txt"]
+  },
   "d1_databases": [
     {
       "binding": "DB",
@@ -34,7 +39,11 @@
     // "1" — бот сам постит в каналы 3 раза в день: где дешевле и интересное событие.
     "AUTO_POSTS": "1",
     // Основной канал BYO для еженедельной рекламы BYO Tickets (бот — админ), например "@byo". Пусто = не постим.
-    "MAIN_CHANNELS": "@byopartnerchannel"
+    "MAIN_CHANNELS": "@byopartnerchannel",
+    // Адрес сайта для canonical, карт сайта и ссылок, например "https://byotickets.by". Пусто = адрес, по которому зашли.
+    "SITE_URL": "",
+    // @username бота без @ (запасной, если getMe недоступен): нужен виджету «Войти через Telegram» на сайте.
+    "BOT_USERNAME": "byoticketsbot"
     // PROMO_TEXT (необязательно): свой текст рекламного поста, HTML Telegram.
   }
   // Секрет BOT_TOKEN (токен бота, к которому привязан mini-app): npx wrangler secret put BOT_TOKEN
