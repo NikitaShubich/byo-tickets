@@ -54,6 +54,12 @@ const PAID_THEMES = { "black-red": 50, "black-gray": 50, "white-pink": 50 }; // 
 const BOOST = { stars: 50, days: 3 };      // лот вверху барахолки
 const HIGHLIGHT = { stars: 30, days: 7 };  // лот выделен цветом
 const DAY = 24 * 3600 * 1000;
+// Рефералка: за каждого нового друга по ссылке — бесплатный буст лота, за 1/3/10 друзей — бейдж.
+const REF_BADGES = [
+  { min: 10, id: "legend", name: "Легенда BYO" },
+  { min: 3, id: "ambassador", name: "Амбассадор" },
+  { min: 1, id: "friend", name: "Свой человек" },
+];
 const MAX_ACTIVE_LOTS = 10; // на одного пользователя
 const INIT_DATA_TTL = 24 * 3600; // сек
 
@@ -128,6 +134,11 @@ async function route(request, env, url) {
   const admin = !!user && adminIds(env).includes(user.id);
 
   if (path === "/api/config" && method === "GET") {
+    let referral = null;
+    if (user) {
+      try { await registerUser(env, user, user._start); referral = await referralInfo(env, user.id); }
+      catch (e) { console.error("referral", e.message); } // без таблицы users (миграция 0007) приложение работает как раньше
+    }
     return json({
       groups: GROUPS,
       categories: CATEGORIES,
@@ -142,7 +153,23 @@ async function route(request, env, url) {
       user: user && { id: user.id, username: user.username || "", first_name: user.first_name || "" },
       botUsername: await botUsername(env),
       admin,
+      referral,
     });
+  }
+
+  // ---------- Рефералка: бесплатный буст лота за приглашённого друга ----------
+  let rb = path.match(/^\/api\/lots\/(\d+)\/free-boost$/);
+  if (rb && method === "POST") {
+    if (!user) throw new HttpError(401, "Откройте приложение в Telegram");
+    const lot = await env.DB.prepare("SELECT user_id, status FROM lots WHERE id = ?").bind(Number(rb[1])).first();
+    if (!lot) throw new HttpError(404, "Лот не найден");
+    if (lot.user_id !== user.id) throw new HttpError(403, "Это не ваш лот");
+    if (lot.status !== "active") throw new HttpError(400, "Лот уже продан");
+    const r = await env.DB.prepare("UPDATE users SET boost_credits = boost_credits - 1 WHERE id = ? AND boost_credits > 0")
+      .bind(user.id).run();
+    if (!r.meta.changes) throw new HttpError(400, "Бесплатных бустов нет: пригласите друга");
+    await applyPurchase(env, "boost:" + Number(rb[1]), user.id);
+    return json({ ok: true });
   }
 
   // ---------- Поддержка ----------
@@ -324,6 +351,7 @@ async function route(request, env, url) {
        FROM lots l WHERE ${where.join(" AND ")}
        ORDER BY (status = 'active' AND boosted_until > ${Date.now()}) DESC, created_at DESC LIMIT 1000`
     ).bind(...args).all();
+    await attachBadges(env, results);
     return json({ lots: results.filter((l) => match(q, l.title, l.note) && match(city, l.city)).slice(0, 200) });
   }
 
@@ -576,6 +604,74 @@ async function ingestFinish(request, env) {
 // ---------- Продвижение: подборка и рекламный пост ----------
 const promoChannels = (env) =>
   String(env.PROMO_CHANNELS || env.CHANNEL_ID || "").split(",").map((x) => x.trim()).filter(Boolean);
+
+// ---------- Рефералка ----------
+// Новый пользователь (впервые открыл приложение или бота) по ссылке r<id> засчитывается пригласившему:
+// +1 бесплатный буст лота и прогресс к бейджу. Старых пользователей (уже были лоты, отзывы, покупки,
+// обращения) не засчитываем, себя пригласить нельзя.
+async function registerUser(env, user, start, origin) {
+  const m = /^r(\d+)$/.exec(String(start || ""));
+  let ref = m ? Number(m[1]) : null;
+  if (ref === user.id) ref = null;
+  if (ref && !(await env.DB.prepare("SELECT 1 FROM users WHERE id = ?").bind(ref).first())) ref = null;
+  if (ref) {
+    const old = await env.DB.prepare(
+      `SELECT (SELECT 1 FROM lots WHERE user_id = ?1 LIMIT 1) OR (SELECT 1 FROM reviews WHERE author_id = ?1 LIMIT 1)
+           OR (SELECT 1 FROM purchases WHERE user_id = ?1 LIMIT 1) OR (SELECT 1 FROM support WHERE user_id = ?1 LIMIT 1) AS old`
+    ).bind(user.id).first();
+    if (old && old.old) ref = null;
+  }
+  const r = await env.DB.prepare(
+    "INSERT OR IGNORE INTO users (id, username, first_seen, ref_by) VALUES (?,?,?,?)"
+  ).bind(user.id, user.username || null, Date.now(), ref).run();
+  if (!r.meta.changes || !ref) return;
+  await env.DB.prepare("UPDATE users SET boost_credits = boost_credits + 1 WHERE id = ?").bind(ref).run();
+  if (!env.BOT_TOKEN) return;
+  try {
+    const info = await referralInfo(env, ref);
+    const name = user.username ? "@" + user.username : (user.first_name || "Ваш друг");
+    const web = origin ? origin.origin : null;
+    await tg(env, "sendMessage", {
+      chat_id: ref,
+      text: `🎉 ${name} пришёл в BYO Tickets по вашей ссылке!\n\n+1 бесплатный буст лота (наверх барахолки на ${BOOST.days} дн.). ` +
+        `Приглашено друзей: ${info.invited}` + (info.next ? `. До бейджа «${info.next.name}» осталось ${info.next.min - info.invited}.` : "."),
+      ...(web ? { reply_markup: { inline_keyboard: [[{ text: "Открыть BYO Tickets", web_app: { url: web } }]] } } : {}),
+    });
+  } catch (e) { console.error("referral notify", e.message); }
+}
+
+// Бейдж рефералки у продавцов барахолки.
+async function attachBadges(env, lots) {
+  const ids = [...new Set(lots.map((l) => l.user_id))].slice(0, 90);
+  if (!ids.length) return;
+  try {
+    const { results } = await env.DB.prepare(
+      `SELECT ref_by, COUNT(*) AS n FROM users WHERE ref_by IN (${ids.map(() => "?").join(",")}) GROUP BY ref_by`
+    ).bind(...ids).all();
+    const cnt = Object.fromEntries(results.map((r) => [r.ref_by, r.n]));
+    for (const l of lots) { const b = refBadge(cnt[l.user_id] || 0); if (b) l.badge = b.name; }
+  } catch (e) { console.error("badges", e.message); }
+}
+
+function refBadge(n) { return REF_BADGES.find((b) => n >= b.min) || null; }
+
+let botName = "";
+async function referralInfo(env, id) {
+  const u = await env.DB.prepare(
+    "SELECT boost_credits, (SELECT COUNT(*) FROM users r WHERE r.ref_by = ?1) AS invited FROM users WHERE id = ?1"
+  ).bind(id).first();
+  const invited = u ? u.invited : 0;
+  if (!botName && env.BOT_TOKEN) { try { botName = (await tg(env, "getMe", {})).username; } catch {} }
+  const badge = refBadge(invited);
+  const next = [...REF_BADGES].reverse().find((b) => b.min > invited) || null;
+  return {
+    link: botName ? `https://t.me/${botName}?startapp=r${id}` : "",
+    invited, credits: u ? u.boost_credits : 0,
+    badge: badge && badge.name, next: next && { name: next.name, min: next.min },
+    levels: [...REF_BADGES].reverse().map((b) => ({ name: b.name, min: b.min })),
+    boostDays: BOOST.days,
+  };
+}
 
 async function appLink(env) {
   const me = await tg(env, "getMe", {});
@@ -939,6 +1035,9 @@ async function webhook(request, env, url) {
         await tg(env, "sendMessage", { chat_id: u.message.chat.id,
           text: "Вопрос по оплате? Напишите сюда, что купили и что не так, администратор ответит." + (env.SUPPORT_CONTACT ? " Связь: " + env.SUPPORT_CONTACT : "") });
       } else if (text.startsWith("/start")) {
+        // /start r<id> — ссылка-приглашение на бота (t.me/<бот>?start=r<id>)
+        if (u.message.chat.type === "private")
+          await registerUser(env, from, text.split(/\s+/)[1] || "", url).catch((e) => console.error("referral", e.message));
         await tg(env, "sendMessage", { chat_id: u.message.chat.id, text: WELCOME_TEXT, parse_mode: "HTML",
           reply_markup: { inline_keyboard: [[{ text: "Открыть BYO Tickets", web_app: { url: url.origin } }]] } });
       } else if (u.message.chat.type === "private" && !text.startsWith("/") && !adminIds(env).includes(from.id)) {
@@ -1030,7 +1129,9 @@ async function auth(request, env) {
   const authDate = Number(params.get("auth_date") || 0);
   if (Date.now() / 1000 - authDate > INIT_DATA_TTL) return null;
   try {
-    return JSON.parse(params.get("user") || "null");
+    const user = JSON.parse(params.get("user") || "null");
+    if (user) user._start = params.get("start_param") || ""; // для рефералки (startapp=r<id>)
+    return user;
   } catch {
     return null;
   }
