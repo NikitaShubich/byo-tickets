@@ -1,0 +1,12 @@
+{
+  "appId": "com.byotickets.app",
+  "appName": "BYO Tickets",
+  "webDir": "www",
+  "backgroundColor": "#F3EFE6",
+  "plugins": {
+    "SplashScreen": { "launchShowDuration": 600, "backgroundColor": "#F3EFE6", "showSpinner": false },
+    "StatusBar": { "style": "LIGHT", "backgroundColor": "#F3EFE6", "overlaysWebView": false }
+  },
+  "android": { "allowMixedContent": false },
+  "ios": { "contentInset": "never", "scheme": "BYO Tickets" }
+}

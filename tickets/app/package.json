@@ -1,0 +1,23 @@
+{
+  "name": "byo-tickets-app",
+  "private": true,
+  "version": "0.1.0",
+  "description": "BYO Tickets для App Store и Google Play: тот же интерфейс, что в mini-app и на сайте (../public), в оболочке Capacitor.",
+  "scripts": {
+    "web": "node scripts/copy-web.mjs",
+    "sync": "npm run web && npx cap sync",
+    "android": "npm run sync && npx cap open android",
+    "ios": "npm run sync && npx cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/app": "^9.0.0",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/ios": "^9.2.0",
+    "@capacitor/splash-screen": "^9.0.0",
+    "@capacitor/status-bar": "^9.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.0"
+  }
+}

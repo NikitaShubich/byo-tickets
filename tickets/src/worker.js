@@ -91,15 +91,36 @@ export default {
         return env.ASSETS.fetch(request);
       }
     }
+    // Мобильное приложение (Capacitor) ходит в API со своего адреса: разрешаем CORS только ему.
+    const origin = request.headers.get("origin") || "";
+    const cors = APP_ORIGINS.includes(origin);
+    if (cors && request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+    let res;
     try {
-      return await route(request, env, url);
+      res = await route(request, env, url);
     } catch (e) {
-      if (e instanceof HttpError) return json({ error: e.message }, e.status);
-      console.error(e);
-      return json({ error: "Ошибка сервера" }, 500);
+      if (e instanceof HttpError) res = json({ error: e.message }, e.status);
+      else { console.error(e); res = json({ error: "Ошибка сервера" }, 500); }
     }
+    if (cors) {
+      res = new Response(res.body, res);
+      for (const [k, v] of Object.entries(corsHeaders(origin))) res.headers.set(k, v);
+    }
+    return res;
   },
 };
+
+// Адреса, с которых открывается страница внутри приложения: iOS (capacitor://localhost) и Android (https://localhost).
+const APP_ORIGINS = ["capacitor://localhost", "https://localhost", "http://localhost"];
+function corsHeaders(origin) {
+  return {
+    "Access-Control-Allow-Origin": origin,
+    "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
+    "Access-Control-Allow-Headers": "content-type, x-init-data, x-tg-login",
+    "Access-Control-Max-Age": "86400",
+    "Vary": "Origin",
+  };
+}
 
 async function route(request, env, url) {
   const path = url.pathname.replace(/\/+$/, "");
@@ -352,7 +373,8 @@ async function route(request, env, url) {
        ORDER BY (status = 'active' AND boosted_until > ${Date.now()}) DESC, created_at DESC LIMIT 1000`
     ).bind(...args).all();
     await attachBadges(env, results);
-    return json({ lots: results.filter((l) => match(q, l.title, l.note) && match(city, l.city)).slice(0, 200) });
+    const blocked = user && !mine ? await blockedIds(env, user.id) : new Set();
+    return json({ lots: results.filter((l) => !blocked.has(l.user_id) && match(q, l.title, l.note) && match(city, l.city)).slice(0, 200) });
   }
 
   if (path === "/api/lots" && method === "POST") {
@@ -375,9 +397,10 @@ async function route(request, env, url) {
   if (m && (method === "PATCH" || method === "DELETE")) {
     if (!user) throw new HttpError(401, "Войдите через Telegram");
     const id = Number(m[1]);
-    const lot = await env.DB.prepare("SELECT user_id FROM lots WHERE id = ?").bind(id).first();
+    const lot = await env.DB.prepare("SELECT user_id, status FROM lots WHERE id = ?").bind(id).first();
     if (!lot) throw new HttpError(404, "Лот не найден");
     if (lot.user_id !== user.id && !admin) throw new HttpError(403, "Это не ваш лот");
+    if (method === "PATCH" && lot.status === "hidden" && !admin) throw new HttpError(403, "Лот скрыт по жалобам, напишите в поддержку");
     if (method === "DELETE") {
       await env.DB.prepare("DELETE FROM lots WHERE id = ?").bind(id).run();
     } else {
@@ -385,6 +408,47 @@ async function route(request, env, url) {
       const status = b.status === "sold" ? "sold" : "active";
       await env.DB.prepare("UPDATE lots SET status = ? WHERE id = ?").bind(status, id).run();
     }
+    return json({ ok: true });
+  }
+
+  // ---------- Модерация (нужна App Store 1.2 и Google Play): жалобы, блокировка, удаление аккаунта ----------
+  m = path.match(/^\/api\/lots\/(\d+)\/report$/);
+  if (m && method === "POST") {
+    if (!user) throw new HttpError(401, "Войдите, чтобы пожаловаться");
+    const id = Number(m[1]);
+    const lot = await env.DB.prepare("SELECT id, user_id, username, title, price, currency FROM lots WHERE id = ?").bind(id).first();
+    if (!lot) throw new HttpError(404, "Лот не найден");
+    if (lot.user_id === user.id) throw new HttpError(400, "Это ваш лот");
+    const b = await body(request);
+    const reason = REPORT_REASONS.includes(b.reason) ? b.reason : "другое";
+    const r = await env.DB.prepare("INSERT OR IGNORE INTO reports (lot_id, seller_id, reporter_id, reason, created_at) VALUES (?,?,?,?,?)")
+      .bind(id, lot.user_id, user.id, reason, Date.now()).run();
+    if (r.meta.changes) {
+      const n = (await env.DB.prepare("SELECT COUNT(*) n FROM reports WHERE lot_id = ?").bind(id).first()).n;
+      const hide = n >= REPORTS_TO_HIDE;
+      if (hide) await env.DB.prepare("UPDATE lots SET status = 'hidden' WHERE id = ? AND status = 'active'").bind(id).run();
+      await notifyAdmins(env, `🚩 Жалоба на лот #${id} (${reason})\n«${lot.title}» · ${lot.price} ${lot.currency} · @${lot.username}\n` +
+        `Жалоб: ${n}${hide ? " — лот скрыт" : ""}. Удалить лот можно в барахолке (кнопка «Удалить» видна админу).`);
+    }
+    return json({ ok: true });
+  }
+  if (path === "/api/blocks" && method === "GET") {
+    if (!user) throw new HttpError(401, "Войдите");
+    const { results } = await env.DB.prepare("SELECT blocked_id FROM blocks WHERE user_id = ?").bind(user.id).all();
+    return json({ blocked: results.map((r) => r.blocked_id) });
+  }
+  m = path.match(/^\/api\/blocks\/(\d+)$/);
+  if (m && (method === "POST" || method === "DELETE")) {
+    if (!user) throw new HttpError(401, "Войдите, чтобы скрыть продавца");
+    const bid = Number(m[1]);
+    if (bid === user.id) throw new HttpError(400, "Нельзя скрыть себя");
+    if (method === "POST") await env.DB.prepare("INSERT OR IGNORE INTO blocks (user_id, blocked_id, created_at) VALUES (?,?,?)").bind(user.id, bid, Date.now()).run();
+    else await env.DB.prepare("DELETE FROM blocks WHERE user_id = ? AND blocked_id = ?").bind(user.id, bid).run();
+    return json({ ok: true });
+  }
+  if (path === "/api/account" && method === "DELETE") {
+    if (!user) throw new HttpError(401, "Войдите");
+    await deleteAccount(env, user.id);
     return json({ ok: true });
   }
 
@@ -507,6 +571,7 @@ function cleanLot(b, env) {
     note: str(b.note, 300),
   };
   if (!lot.title) throw new HttpError(400, "Напишите, на что билет. Например: «Билет на концерт Big Baby Tape»");
+  if (badText(lot.title + " " + lot.note)) throw new HttpError(400, "Уберите ссылки и грубые слова из объявления");
   if (lot.date && !isDate(lot.date)) throw new HttpError(400, "Дата в формате ГГГГ-ММ-ДД");
   if (!(lot.price > 0) || lot.price > 1e7) throw new HttpError(400, "Укажите цену");
   if (!(lot.qty >= 1 && lot.qty <= 20)) throw new HttpError(400, "Количество от 1 до 20");
@@ -1069,6 +1134,42 @@ async function supportIn(env, user, text, via) {
       await tg(env, "sendMessage", { chat_id: admin,
         text: `🆘 Поддержка · id ${user.id}\n${who} · ${via}\n\n${text}\n\nОтветьте на это сообщение (Reply), и ответ уйдёт пользователю.` });
     } catch (e) { console.error("support", admin, e.message); }
+  }
+}
+
+// ---------- Модерация ----------
+const REPORT_REASONS = ["мошенничество", "дороже номинала", "оскорбления", "спам", "другое"];
+const REPORTS_TO_HIDE = 3;
+// Фильтр объявлений: ссылки (кроме Telegram-контактов) и грубые слова. Короткий список корней, без морфологии.
+const BAD_WORDS = /(^|[^а-яё])(ху[йяеёи]|пизд|еба[нлт]|ёба[нлт]|бля[дт]|сук[аи](?![а-яё])|муда[кч]|пидо?р|залуп|гандон)/i;
+function badText(t) {
+  return BAD_WORDS.test(t) || /(https?:\/\/|www\.)/i.test(t);
+}
+async function blockedIds(env, userId) {
+  try {
+    const { results } = await env.DB.prepare("SELECT blocked_id FROM blocks WHERE user_id = ?").bind(userId).all();
+    return new Set(results.map((r) => r.blocked_id));
+  } catch (e) { return new Set(); } // без миграции 0008 барахолка работает как раньше
+}
+async function notifyAdmins(env, text) {
+  if (!env.BOT_TOKEN) return;
+  for (const admin of adminIds(env)) {
+    try { await tg(env, "sendMessage", { chat_id: admin, text }); } catch (e) { console.error("notify", admin, e.message); }
+  }
+}
+// Удаление аккаунта (App Store 5.1.1(v)): лоты, отзывы, переписка с поддержкой, жалобы, блокировки, рефералка.
+// Покупки за Stars (purchases) оставляем: это учёт платежей, о нём сказано в политике конфиденциальности.
+async function deleteAccount(env, id) {
+  const q = [
+    ["DELETE FROM lots WHERE user_id = ?", [id]],
+    ["DELETE FROM reviews WHERE author_id = ? OR seller_id = ?", [id, id]],
+    ["DELETE FROM support WHERE user_id = ?", [id]],
+    ["DELETE FROM reports WHERE reporter_id = ?", [id]],
+    ["DELETE FROM blocks WHERE user_id = ? OR blocked_id = ?", [id, id]],
+    ["DELETE FROM users WHERE id = ?", [id]],
+  ];
+  for (const [sql, args] of q) {
+    try { await env.DB.prepare(sql).bind(...args).run(); } catch (e) { console.error("delete account", sql, e.message); }
   }
 }
 

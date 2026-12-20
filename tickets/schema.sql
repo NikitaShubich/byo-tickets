@@ -105,3 +105,20 @@ CREATE TABLE IF NOT EXISTS users (
   boost_credits INTEGER NOT NULL DEFAULT 0    -- бесплатные «поднять наверх» за приглашённых друзей
 );
 CREATE INDEX IF NOT EXISTS users_ref ON users(ref_by);
+CREATE TABLE IF NOT EXISTS reports (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  lot_id      INTEGER NOT NULL,
+  seller_id   INTEGER NOT NULL,
+  reporter_id INTEGER NOT NULL,
+  reason      TEXT NOT NULL DEFAULT '',
+  created_at  INTEGER NOT NULL,
+  UNIQUE (lot_id, reporter_id)
+);
+CREATE INDEX IF NOT EXISTS reports_lot ON reports(lot_id);
+-- Кого пользователь не хочет видеть в барахолке.
+CREATE TABLE IF NOT EXISTS blocks (
+  user_id    INTEGER NOT NULL,
+  blocked_id INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, blocked_id)
+);

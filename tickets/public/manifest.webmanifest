@@ -1,15 +1,20 @@
 {
+  "id": "/",
   "name": "BYO Tickets",
   "short_name": "BYO Tickets",
   "description": "Все кассы России и Беларуси в одном окне: сравнение цен на билеты.",
   "lang": "ru",
-  "start_url": "/",
+  "start_url": "/?source=pwa",
   "scope": "/",
   "display": "standalone",
+  "orientation": "portrait",
   "background_color": "#F3EFE6",
   "theme_color": "#F3EFE6",
+  "categories": ["entertainment", "lifestyle", "shopping"],
   "icons": [
-    { "src": "/og.png", "sizes": "640x640", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
     { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" }
   ]
 }
