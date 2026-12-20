@@ -1,0 +1,64 @@
+# Сборка Android-приложения BYO Tickets (tickets/app, Capacitor). Запуск вручную: Actions → Run workflow.
+name: "BYO Tickets: Android"
+on:
+  workflow_dispatch:
+    inputs:
+      api_url:
+        description: "Адрес API (сайт с воркером byo-tickets)"
+        default: "https://byo-tickets.byo-bot.workers.dev"
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tickets/app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v3
+      - name: Зависимости
+        run: npm install
+      - name: Интерфейс и Android-проект
+        env:
+          API_URL: ${{ inputs.api_url }}
+        run: |
+          npm run web
+          npx cap add android
+          npx --yes @capacitor/assets@3 generate --android --iconBackgroundColor '#F3EFE6' --splashBackgroundColor '#F3EFE6'
+          npx cap sync android
+      - name: Ключ подписи (если есть секреты)
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KS" ]; then echo "$KS" | base64 -d > android/app/release.keystore; echo "SIGN=1" >> "$GITHUB_ENV"; fi
+      - name: Сборка
+        working-directory: tickets/app/android
+        env:
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          if [ "$SIGN" = "1" ]; then
+            ./gradlew assembleRelease bundleRelease \
+              -Pandroid.injected.signing.store.file="$PWD/app/release.keystore" \
+              -Pandroid.injected.signing.store.password="$KS_PASS" \
+              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$KEY_PASS"
+          else
+            ./gradlew assembleDebug bundleDebug
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: byo-tickets-android
+          path: |
+            tickets/app/android/app/build/outputs/apk/**/*.apk
+            tickets/app/android/app/build/outputs/bundle/**/*.aab

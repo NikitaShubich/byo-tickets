@@ -6,7 +6,9 @@
 <title>BYO Tickets</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="manifest" href="/manifest.webmanifest">
-<link rel="apple-touch-icon" href="/og.png">
+<link rel="apple-touch-icon" href="/icons/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="BYO Tickets">
 <meta name="theme-color" content="#F3EFE6">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="/cities.js"></script>
@@ -40,6 +42,7 @@ header{padding:calc(16px + var(--tg-safe-area-inset-top,0px) + var(--tg-content-
 .tabs button{border:0;background:none;padding:10px 0;font-weight:600;color:var(--muted);cursor:pointer;border-bottom:4px solid transparent;margin-bottom:-1.5px}
 .tabs{overflow-x:auto;scrollbar-width:none}.tabs button{white-space:nowrap}
 .support{padding:4px 16px 24px}
+.legal-links{font-size:13px;color:var(--muted);margin:18px 0 0}.legal-links a{color:var(--muted)}
 .support .bubble{max-width:85%;padding:10px 12px;border-radius:14px;margin:8px 0;white-space:pre-wrap;word-wrap:break-word;background:var(--surface);border:1px solid var(--line)}
 .support .bubble.me{margin-left:auto;background:var(--accent);color:var(--bg);border-color:var(--accent)}
 .support .bubble small{display:block;opacity:.7;font-size:12px;margin-top:4px}
@@ -346,6 +349,20 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
 <main id="list"></main>
 <button class="fab" id="fab" hidden></button>
 
+<!-- Жалоба на лот / скрыть продавца -->
+<div class="sheet" id="report-sheet"><div class="box">
+  <h2>Что не так?</h2>
+  <p class="meta" id="r-title" style="margin:0 0 10px"></p>
+  <div id="r-reasons"></div>
+  <p class="err" id="r-err"></p>
+  <div class="actions" style="flex-wrap:wrap">
+    <button class="btn" id="r-send">Пожаловаться</button>
+    <button class="btn ghost" id="r-block">Скрыть продавца</button>
+    <button class="btn ghost" data-close>Отмена</button>
+  </div>
+  <p class="disc">Объявление с несколькими жалобами скрывается автоматически, администратор проверит его.</p>
+</div></div>
+
 <!-- Профиль -->
 <div class="sheet" id="profile-sheet"><div class="box">
   <h2>Профиль</h2>
@@ -390,7 +407,8 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
   </div>
   <label style="margin-top:18px">Цветовая тема</label>
   <div class="themes" id="themes"></div>
-  <div class="actions"><button class="btn ghost" data-close>Закрыть</button></div>
+  <p class="legal-links"><a href="/privacy" data-ext>Конфиденциальность</a> · <a href="/terms" data-ext>Условия</a> · <a href="/support" data-ext>Поддержка</a></p>
+  <div class="actions"><button class="btn danger ghost" id="p-delete" hidden>Удалить аккаунт</button><button class="btn ghost" data-close>Закрыть</button></div>
 </div></div>
 
 <!-- Продать билет -->
@@ -472,6 +490,11 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
   var tg = window.Telegram && Telegram.WebApp && Telegram.WebApp.initData ? Telegram.WebApp : null;
   if (tg) { tg.ready(); tg.expand();  }
   var initData = (tg && tg.initData) || "";
+  // Мобильное приложение (Capacitor, папка tickets/app): страница лежит внутри приложения, API на сайте.
+  // В приложениях из App Store / Google Play платных функций нет: Stars и другие оплаты там запрещены правилами сторов.
+  var NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+  var ORIGIN = NATIVE ? (window.BYO_API || "https://byo-tickets.byo-bot.workers.dev") : location.origin;
+  if (NATIVE) document.documentElement.classList.add("native");
   var WEB_LOGIN_KEY = "byo_tg_login";
   var webLogin = ""; try { webLogin = (!tg && localStorage.getItem(WEB_LOGIN_KEY)) || ""; } catch (e) {}
   var BOOT = window.BYO_BOOT || {};
@@ -493,7 +516,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
     var headers = { "X-Init-Data": initData };
     if (!initData && webLogin) headers["X-Tg-Login"] = webLogin;
     if (opts.body) headers["content-type"] = "application/json";
-    return fetch(path, { method: opts.method || "GET", headers: headers, body: opts.body ? JSON.stringify(opts.body) : undefined })
+    return fetch((NATIVE ? ORIGIN : "") + path, { method: opts.method || "GET", headers: headers, body: opts.body ? JSON.stringify(opts.body) : undefined })
       .then(function (r) {
         return r.json().catch(function () { return {}; }).then(function (d) {
           if (!r.ok) throw new Error(d.error || "Ошибка " + r.status);
@@ -673,7 +696,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
     var box = el("div", { class: "offers" });
     e.offers.forEach(function (o, i) {
       var best = i === 0 && o.price_from != null && e.offers.length > 1;
-      box.appendChild(el("button", { class: "offer" + (i === 0 ? " best" : ""), onclick: function () { openLink(location.origin + "/api/go/" + o.id); } }, [
+      box.appendChild(el("button", { class: "offer" + (i === 0 ? " best" : ""), onclick: function () { openLink(ORIGIN + "/api/go/" + o.id); } }, [
         el("span", {}, [e.seller ? "Купить билеты" : o.seller, best ? el("span", { class: "tag", text: "ДЕШЕВЛЕ" }) : null]),
         el("span", { text: (o.price_from != null ? money(o.price_from, o.currency) + " " : "") + "→" }),
       ]));
@@ -799,7 +822,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
       var top = v.offers[0], ob = el("div", { class: "offers" });
       v.offers.forEach(function (x, i) {
         var isBest = bestAll && x.o === bestAll && vlist.length + v.offers.length > 2;
-        ob.appendChild(el("button", { class: "offer" + (i === 0 ? " best" : ""), onclick: function () { openLink(location.origin + "/api/go/" + x.o.id); } }, [
+        ob.appendChild(el("button", { class: "offer" + (i === 0 ? " best" : ""), onclick: function () { openLink(ORIGIN + "/api/go/" + x.o.id); } }, [
           el("span", {}, [x.o.seller === v.name ? "Купить билеты" : x.o.seller, isBest ? el("span", { class: "tag", text: "ДЕШЕВЛЕ ВСЕГО" }) : null]),
           el("span", { text: (x.o.price_from != null ? money(x.o.price_from, x.o.currency) + " " : "") + "→" }),
         ]));
@@ -847,7 +870,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
         el("div", { class: "perf" }),
         el("div", { class: "buy" }, [
           el("b", { text: minPrice(e) }),
-          o ? el("button", { onclick: function () { haptic(); openLink(location.origin + "/api/go/" + o.id); } }, ["Купить →"]) : el("span", { class: "m", text: "Ссылки скоро появятся" }),
+          o ? el("button", { onclick: function () { haptic(); openLink(ORIGIN + "/api/go/" + o.id); } }, ["Купить →"]) : el("span", { class: "m", text: "Ссылки скоро появятся" }),
         ]),
       ]);
       if (e.image && /^https:\/\//.test(e.image)) s.style.setProperty("--img", 'url("' + e.image.replace(/["\\\n]/g, "") + '")');
@@ -927,13 +950,15 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
           onclick: function () { api("/api/lots/" + x.id, { method: "PATCH", body: { status: x.status === "sold" ? "active" : "sold" } }).then(load).catch(function (e) { alertMsg(e.message); }); } }));
         actions.push(el("button", { class: "btn danger", text: "Удалить", onclick: function () { delLot(x.id); } }));
       }
+      if (!own) actions.push(el("button", { class: "btn ghost small", text: "⋯", "aria-label": "Пожаловаться или скрыть", onclick: function () { lotMenu(x); } }));
       if (!own) actions.push(el("button", { class: "btn", text: "Написать", onclick: function () { openTg(x.username); } }));
       var now = Date.now(), boosted = x.boosted_until > now, hl = x.highlight_until > now;
       var credits = cfg.referral ? cfg.referral.credits : 0;
-      var promo = own && x.status === "active" && (cfg.payments || credits) ? el("div", { class: "promo-row" }, [
+      var paid = cfg.payments && !NATIVE;
+      var promo = own && x.status === "active" && (paid || credits) ? el("div", { class: "promo-row" }, [
         credits ? el("button", { class: "btn small", text: "Бесплатно наверх · осталось " + credits, onclick: function () { freeBoost(x.id); } }) : null,
-        el("button", { class: "btn small", text: (boosted ? "Продлить наверху" : "Поднять наверх") + " · " + cfg.boost.stars + " ⭐", onclick: function () { buy("boost:" + x.id); } }),
-        el("button", { class: "btn small", text: (hl ? "Продлить выделение" : "Выделить цветом") + " · " + cfg.highlight.stars + " ⭐", onclick: function () { buy("highlight:" + x.id); } }),
+        paid ? el("button", { class: "btn small", text: (boosted ? "Продлить наверху" : "Поднять наверх") + " · " + cfg.boost.stars + " ⭐", onclick: function () { buy("boost:" + x.id); } }) : null,
+        paid ? el("button", { class: "btn small", text: (hl ? "Продлить выделение" : "Выделить цветом") + " · " + cfg.highlight.stars + " ⭐", onclick: function () { buy("highlight:" + x.id); } }) : null,
       ]) : null;
       l.appendChild(el("article", { class: "card" + (x.status === "sold" ? " sold" : "") + (hl && x.status === "active" ? " hl" : "") }, [
         el("div", { class: "lot" }, [
@@ -1008,6 +1033,47 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
     var m10 = n % 10, m100 = n % 100;
     return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20) ? few : many;
   }
+  // ---------- Жалоба и скрытие продавца (правила App Store 1.2 и Google Play для объявлений) ----------
+  var reportLot = null;
+  function lotMenu(x) {
+    if (!cfg.user) return needLogin("чтобы пожаловаться или скрыть продавца");
+    reportLot = x;
+    $("r-title").textContent = "«" + x.title + "» · @" + x.username;
+    $("r-err").textContent = "";
+    var box = $("r-reasons"); box.textContent = "";
+    ["мошенничество", "дороже номинала", "оскорбления", "спам", "другое"].forEach(function (r, i) {
+      box.appendChild(el("label", { class: "check" }, [el("input", Object.assign({ type: "radio", name: "r-reason", value: r }, i ? {} : { checked: "" })), el("span", { text: r[0].toUpperCase() + r.slice(1) })]));
+    });
+    openSheet("report-sheet");
+  }
+  $("r-send").onclick = function () {
+    var b = this, picked = document.querySelector('input[name="r-reason"]:checked');
+    b.disabled = true; $("r-err").textContent = "";
+    api("/api/lots/" + reportLot.id + "/report", { method: "POST", body: { reason: picked ? picked.value : "другое" } })
+      .then(function () { closeSheets(); alertMsg("Спасибо, жалоба отправлена. Мы проверим объявление."); })
+      .catch(function (e) { $("r-err").textContent = e.message; })
+      .finally(function () { b.disabled = false; });
+  };
+  $("r-block").onclick = function () {
+    var b = this; b.disabled = true; $("r-err").textContent = "";
+    api("/api/blocks/" + reportLot.user_id, { method: "POST" })
+      .then(function () { closeSheets(); load(); alertMsg("Объявления @" + reportLot.username + " больше не будут вам показываться."); })
+      .catch(function (e) { $("r-err").textContent = e.message; })
+      .finally(function () { b.disabled = false; });
+  };
+  function askConfirm(text, go) {
+    if (tg && tg.showConfirm) tg.showConfirm(text, function (ok) { if (ok) go(); }); else if (confirm(text)) go();
+  }
+  $("p-delete").onclick = function () {
+    askConfirm("Удалить аккаунт? Ваши объявления, отзывы и переписка с поддержкой удалятся навсегда.", function () {
+      api("/api/account", { method: "DELETE" }).then(function () {
+        try { localStorage.removeItem(WEB_LOGIN_KEY); } catch (e) {}
+        alertMsg("Аккаунт удалён.");
+        if (tg) { cfg.user = null; closeSheets(); load(); } else { webLogin = ""; location.reload(); }
+      }).catch(function (e) { alertMsg(e.message); });
+    });
+  };
+
   function delLot(id) {
     var go = function () { api("/api/lots/" + id, { method: "DELETE" }).then(load).catch(function (e) { alertMsg(e.message); }); };
     if (tg && tg.showConfirm) tg.showConfirm("Удалить лот?", function (ok) { if (ok) go(); }); else if (confirm("Удалить лот?")) go();
@@ -1115,12 +1181,13 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
       var locked = x.paid && !owns(x.id);
       box.appendChild(el("button", { class: "theme" + (x.id === t.id ? " on" : ""), onclick: function () {
         haptic();
+        if (locked && NATIVE) return alertMsg("Эта тема открывается в BYO Tickets в Telegram.");
         if (locked) return buy("theme:" + x.id, function () { saveTheme(x.id); });
         saveTheme(x.id);
       } }, [
         el("span", { class: "sw", style: "background:" + x.bg + ";border:1px solid var(--line)" }, [el("i", { style: "background:" + x.accent })]),
         x.name,
-        locked ? el("span", { class: "lock", text: (cfg.paidThemes[x.id] || "") + " ⭐ открыть" }) : null,
+        locked ? el("span", { class: "lock", text: NATIVE ? "в Telegram" : (cfg.paidThemes[x.id] || "") + " ⭐ открыть" }) : null,
       ]));
     });
   }
@@ -1136,6 +1203,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
   } catch (e) {}
   $("profile-btn").onclick = function () {
     var u = cfg.user;
+    $("p-delete").hidden = !u;
     $("p-name").textContent = u ? (u.first_name || "Вы") : "Гость";
     $("p-user").textContent = u ? (u.username ? "@" + u.username : "Задайте username в Telegram, чтобы продавать билеты") : "Войдите через Telegram, чтобы продавать билеты и писать в поддержку";
     if (!tg) paintLogin();
@@ -1258,8 +1326,17 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
   }
   // Открытое событие = адрес /e/<id>: ссылкой можно поделиться, «назад» закрывает шторку.
   var pagePath = location.pathname + location.search;
-  function famUrl(id) { if (tg || !id) return; try { history.replaceState(null, "", "/e/" + id); } catch (e) {} }
-  function famUrlBack() { if (tg) return; try { if (location.pathname.indexOf("/e/") === 0) history.replaceState(null, "", /^\/e\//.test(pagePath) ? "/" : pagePath); } catch (e) {} }
+  function famUrl(id) { if (tg || NATIVE || !id) return; try { history.replaceState(null, "", "/e/" + id); } catch (e) {} }
+  function famUrlBack() { if (tg || NATIVE) return; try { if (location.pathname.indexOf("/e/") === 0) history.replaceState(null, "", /^\/e\//.test(pagePath) ? "/" : pagePath); } catch (e) {} }
+
+  // Ссылки на документы: в Telegram и в приложении открываем во внешнем браузере.
+  document.querySelectorAll("a[data-ext]").forEach(function (a) {
+    a.addEventListener("click", function (e) { if (tg || NATIVE) { e.preventDefault(); openLink(ORIGIN + a.getAttribute("href").replace(/^\.\//, "/")); } });
+  });
+  // PWA: сайт можно установить на экран «Домой», без сети показываем экран «Нет интернета».
+  if (!tg && !NATIVE && "serviceWorker" in navigator) {
+    window.addEventListener("load", function () { navigator.serviceWorker.register("/sw.js").catch(function () {}); });
+  }
 
   // ---------- Старт ----------
   api("/api/config").then(function (c) {
