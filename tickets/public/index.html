@@ -360,7 +360,15 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
       <button class="btn small" id="p-hot">«Событие» в канал</button>
       <button class="btn small ghost" id="p-main-me">Реклама для канала BYO мне в бот</button>
     </div>
-    <p class="hint">Подборка уходит сама по понедельникам и четвергам в 10:00.</p>
+    <label style="margin-top:14px">Списки для канала</label>
+    <div class="actions" style="margin-top:6px;flex-wrap:wrap">
+      <button class="btn small ghost" id="p-top-me">«Топ-5 недели» мне в бот</button>
+      <button class="btn small ghost" id="p-weekend-me">«На выходные» мне в бот</button>
+      <button class="btn small ghost" id="p-burning-me">«Горящие билеты» мне в бот</button>
+      <button class="btn small" id="p-top">«Топ-5 недели» в канал</button>
+      <button class="btn small" id="p-burning">«Горящие билеты» в канал</button>
+    </div>
+    <p class="hint">Сами уходят в канал: «Топ-5 недели» по понедельникам в 10:00, «На выходные» по четвергам в 10:00, «Где дешевле» в 12:00 и 16:00, «Горящие билеты» каждый день в 19:00.</p>
   </div>
   <label style="margin-top:18px">Цветовая тема</label>
   <div class="themes" id="themes"></div>
@@ -1154,6 +1162,10 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
   $("p-cheap").onclick = function () { promo("cheap"); };
   $("p-hot").onclick = function () { promo("hot"); };
   $("p-main-me").onclick = function () { promo("main", true); };
+  ["top", "weekend", "burning"].forEach(function (k) {
+    $("p-" + k + "-me").onclick = function () { promo(k, true); };
+    if ($("p-" + k)) $("p-" + k).onclick = function () { promo(k); };
+  });
   $("p-channel").onclick = function () { if (cfg.channelUrl) openTg(cfg.channelUrl.replace(/^https:\/\/t\.me\//, "")); };
 
   // ---------- Сайт: вход через Telegram, ссылки, адрес страницы ----------
