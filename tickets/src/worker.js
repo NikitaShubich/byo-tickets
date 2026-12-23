@@ -5,6 +5,7 @@
 // воркер проверяет подпись токеном бота (секрет BOT_TOKEN) и берёт оттуда id и @username.
 
 import { site } from "./site.js";
+import * as seats from "./seats.js";
 
 // Тип события (group) -> разделы (category). Фильтр в mini-app: сначала тип, потом раздел.
 export const GROUPS = [
@@ -61,6 +62,7 @@ const REF_BADGES = [
   { min: 1, id: "friend", name: "Свой человек" },
 ];
 const MAX_ACTIVE_LOTS = 10; // на одного пользователя
+const MAX_SEAT_REQUESTS = 5; // активных заявок на места на одного пользователя
 const INIT_DATA_TTL = 24 * 3600; // сек
 
 export default {
@@ -68,10 +70,13 @@ export default {
   // Один cron на всё (у бесплатного аккаунта Cloudflare лимит на число cron-триггеров), время UTC:
   // пн 07:00 — «Топ-5 событий недели», чт 07:00 — «Куда сходить на выходных»;
   // 09:00 и 13:00 — «Где дешевле», 16:00 — «Горящие билеты» (если AUTO_POSTS = "1");
-  // пт 15:00 — реклама в основном канале BYO (MAIN_CHANNELS).
+  // пт 15:00 — реклама в основном канале BYO (MAIN_CHANNELS);
+  // каждые 15 минут — проверка заявок на места.
   async scheduled(event, env, ctx) {
     const d = new Date(event.scheduledTime || Date.now()), h = d.getUTCHours(), wd = d.getUTCDay();
     const run = (p) => ctx.waitUntil(p.catch((e) => console.error(e)));
+    run(watchSeats(env));
+    if (d.getUTCMinutes() !== 0) return; // посты — только в начале часа
     if (h === 7 && wd === 1) run(postList(env, null, "top"));
     if (h === 7 && wd === 4) run(postList(env, null, "weekend"));
     if (h === 15 && wd === 5) run(postMainAd(env));
@@ -144,6 +149,13 @@ async function route(request, env, url) {
   // Сборщик афиши (scraper/, GitHub Actions) присылает события сюда, вход по OIDC-токену GitHub.
   if (path === "/api/ingest" && method === "POST") return ingest(request, env);
   if (path === "/api/ingest/finish" && method === "POST") return ingestFinish(request, env);
+  // Покупка на выбранный сеанс (заявка на место): /api/go/s/<событие>/<сеанс>
+  const gs = path.match(/^\/api\/go\/s\/(\d+)\/(\d{1,12})$/);
+  if (gs) {
+    const ref = await seatEvent(env, Number(gs[1]));
+    await env.DB.prepare("UPDATE events SET clicks = clicks + 1 WHERE id = ?").bind(Number(gs[1])).run();
+    return Response.redirect(seats.buyUrl(ref, gs[2]), 302);
+  }
   let go = path.match(/^\/api\/go\/(\d+)$/);
   if (go) {
     const o = await env.DB.prepare("SELECT url FROM offers WHERE id = ?").bind(Number(go[1])).first();
@@ -208,6 +220,12 @@ async function route(request, env, url) {
     if (recent.n >= 10) throw new HttpError(429, "Слишком много сообщений, попробуйте через час");
     await supportIn(env, user, text, "приложение");
     return json({ messages: await supportThread(env, user.id) }, 201);
+  }
+
+  // ---------- Заявка на место ----------
+  if (path.startsWith("/api/seats/")) {
+    try { return await seatsRoute(request, env, url, path.slice("/api/seats/".length), method, user); }
+    catch (e) { if (e instanceof seats.SeatError) throw new HttpError(502, e.message); throw e; }
   }
 
   // ---------- Афиша ----------
@@ -515,6 +533,99 @@ async function route(request, env, url) {
   throw new HttpError(404, "Не найдено");
 }
 
+// ---------- Заявка на место (src/seats.js) ----------
+async function seatEvent(env, id) {
+  const ev = await env.DB.prepare("SELECT title, offers_json FROM events WHERE id = ?").bind(id).first();
+  const ref = ev && ev.offers_json ? JSON.parse(ev.offers_json).map((o) => seats.seatRef(o.url)).find(Boolean) : null;
+  if (!ref) throw new HttpError(404, "Для этого события выбор места пока недоступен");
+  return { ...ref, title: ev.title };
+}
+const noTable = (e) => /no such table/i.test(e.message);
+
+async function seatsRoute(request, env, url, path, method, user) {
+  const int = (v, name) => { const n = Number(v); if (!Number.isSafeInteger(n) || n <= 0) throw new HttpError(400, "Неверный параметр: " + name); return n; };
+  const q = url.searchParams;
+  if (path === "schedule" && method === "GET") return json(await seats.schedule(await seatEvent(env, int(q.get("event"), "event"))));
+  if (path === "hall" && method === "GET") return json(await seats.hall(int(q.get("sid"), "sid")));
+  if (path === "places" && method === "GET") return json(await seats.places(int(q.get("sid"), "sid"), int(q.get("sec"), "sec")));
+
+  // Мои заявки
+  if (path === "requests" && method === "GET") {
+    if (!user) throw new HttpError(401, "Войдите через Telegram");
+    try {
+      const { results } = await env.DB.prepare(
+        "SELECT id, title, venue, hall, starts, seat_text, status FROM seat_requests WHERE user_id = ? AND until > ? ORDER BY id DESC LIMIT 20"
+      ).bind(user.id, Date.now()).all();
+      return json({ requests: results });
+    } catch (e) { if (noTable(e)) return json({ requests: [] }); throw e; }
+  }
+  const del = path.match(/^requests\/(\d+)$/);
+  if (del && method === "DELETE") {
+    if (!user) throw new HttpError(401, "Войдите через Telegram");
+    await env.DB.prepare("DELETE FROM seat_requests WHERE id = ? AND user_id = ?").bind(Number(del[1]), user.id).run();
+    return json({ ok: true });
+  }
+
+  if ((path === "check" || path === "requests") && method === "POST") {
+    if (path === "requests" && !user) throw new HttpError(401, "Войдите через Telegram: бот напишет вам, когда места освободятся");
+    const b = await body(request);
+    const ref = await seatEvent(env, int(b.event, "event"));
+    const sid = int(b.sid, "sid"), sec = int(b.sec, "sec");
+    const ids = [...new Set((Array.isArray(b.seats) ? b.seats : []).map(String))];
+    if (!ids.length || ids.length > seats.MAX_SEATS || !ids.every((x) => seats.SEAT_ID.test(x))) throw new HttpError(400, `Выберите от 1 до ${seats.MAX_SEATS} мест`);
+    if (path === "check") return json(await seats.check(ref, { sid, sec, seats: ids, mode: ["time", "only"].includes(b.mode) ? b.mode : "near" }));
+
+    // Следить за местами: бот напишет, когда освободятся все сразу.
+    const [plan, h, now] = await Promise.all([seats.schedule(ref), seats.hall(sid), seats.seatsNow(sid, sec, ids)]);
+    const s = plan.sessions.find((x) => x.sid === sid);
+    if (!s) throw new HttpError(400, "Продажа на этот сеанс закончилась");
+    if (now.wanted.every((x) => x.free)) throw new HttpError(409, "Эти места уже свободны, их можно купить");
+    const venue = plan.venues.find((v) => v.id === s.venue);
+    try {
+      const text = seats.seatText(now.wanted), key = JSON.stringify(ids.sort());
+      const mine = await env.DB.prepare("SELECT sid, seats FROM seat_requests WHERE user_id = ? AND status = 'active' AND until > ?").bind(user.id, Date.now()).all();
+      if (mine.results.some((r) => r.sid === sid && r.seats === key)) return json({ ok: true });
+      if (mine.results.length >= MAX_SEAT_REQUESTS) throw new HttpError(429, `Не больше ${MAX_SEAT_REQUESTS} активных заявок. Удалите лишние в профиле.`);
+      await env.DB.prepare(
+        `INSERT INTO seat_requests (user_id, title, venue, hall, starts, until, sid, sec, seats, seat_text, url, status, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?, 'active', ?)`
+      ).bind(user.id, ref.title, venue ? venue.name : "", h.hall, s.date + " " + s.time, s.until, sid, sec, key, text, seats.buyUrl(ref, sid), Date.now()).run();
+    } catch (e) { if (noTable(e)) throw new HttpError(503, "Слежение за местами ещё не включено"); throw e; }
+    return json({ ok: true }, 201);
+  }
+  throw new HttpError(404, "Не найдено");
+}
+
+// Cron: проверяем активные заявки. Одинаковый сеанс и сектор спрашиваем у кассы один раз.
+async function watchSeats(env) {
+  let rows;
+  try {
+    await env.DB.prepare("UPDATE seat_requests SET status = 'expired' WHERE status = 'active' AND until <= ?").bind(Date.now()).run();
+    rows = (await env.DB.prepare("SELECT * FROM seat_requests WHERE status = 'active' ORDER BY until ASC LIMIT 200").all()).results;
+  } catch (e) { if (noTable(e)) return; throw e; }
+  const groups = new Map();
+  for (const r of rows) { const k = r.sid + "/" + r.sec; (groups.get(k) || groups.set(k, []).get(k)).push(r); }
+  let asked = 0;
+  for (const list of groups.values()) {
+    if (++asked > 12) break; // лимит запросов на один запуск у бесплатного воркера
+    for (const r of list) {
+      let ok;
+      try { ok = (await seats.seatsNow(r.sid, r.sec, JSON.parse(r.seats))).wanted.every((s) => s.free); } catch { break; }
+      if (!ok) continue;
+      // Сначала помечаем: если Telegram не примет сообщение, не будем слать его каждые 15 минут.
+      const u = await env.DB.prepare("UPDATE seat_requests SET status = 'found' WHERE id = ? AND status = 'active'").bind(r.id).run();
+      if (!u.meta.changes) continue;
+      const [d, t] = r.starts.split(" ");
+      try {
+        await tg(env, "sendMessage", { chat_id: r.user_id, parse_mode: "HTML",
+          text: `🎟 <b>Ваши места освободились!</b>\n\n<b>${esc(r.title)}</b>\n${esc([r.venue, r.hall].filter(Boolean).join(" · "))}\n${ruDate(d)}, ${t}\n<b>${esc(r.seat_text)}</b>\n\n` +
+            "Откройте кассу и нажмите эти места на схеме. Их может купить кто-то другой, поэтому не откладывайте.",
+          reply_markup: { inline_keyboard: [[{ text: "Купить билеты", url: r.url }]] } });
+      } catch (e) { console.error("seat notify", e.message); }
+    }
+  }
+}
+
 // ---------- Проверка данных ----------
 function cleanEvent(b) {
   const ev = {
@@ -746,8 +857,8 @@ async function appLink(env) {
 // Продавцы события: у ручных — таблица offers, у автосбора — events.offers_json. Дешёвые первыми.
 async function eventOffers(env, ev) {
   if (ev.offers_json) {
-    return JSON.parse(ev.offers_json).map((o, i) => ({ id: `a/${ev.id}/${i}`, seller: o.seller, url: o.url,
-      price_from: o.price, currency: o.currency }))
+    return cinemasOnly(ev, JSON.parse(ev.offers_json).map((o, i) => ({ id: `a/${ev.id}/${i}`, seller: o.seller, url: o.url,
+      price_from: o.price, currency: o.currency })))
       .sort((a, b) => (a.price_from == null) - (b.price_from == null) || (a.price_from || 0) - (b.price_from || 0));
   }
   const { results } = await env.DB.prepare(
@@ -1166,6 +1277,7 @@ async function deleteAccount(env, id) {
     ["DELETE FROM support WHERE user_id = ?", [id]],
     ["DELETE FROM reports WHERE reporter_id = ?", [id]],
     ["DELETE FROM blocks WHERE user_id = ? OR blocked_id = ?", [id, id]],
+    ["DELETE FROM seat_requests WHERE user_id = ?", [id]],
     ["DELETE FROM users WHERE id = ?", [id]],
   ];
   for (const [sql, args] of q) {
@@ -1288,6 +1400,13 @@ async function body(request) {
 }
 const str = (v, max) => String(v ?? "").trim().slice(0, max);
 const num = (v) => Number(String(v ?? "").replace(",", "."));
+// У фильма продавец = кинотеатр. Касса 24afisha продаёт сразу во все кинотеатры, поэтому рядом с ними её
+// не показываем (она нужна для заявки на место) и оставляем, только если других продавцов нет.
+function cinemasOnly(ev, list) {
+  if (ev.category !== "movie") return list;
+  const rest = list.filter((o) => !seats.seatRef(o.url));
+  return rest.length ? rest : list;
+}
 // Продавцы для списка событий: ручные из таблицы offers, автосбор из offers_json. Дешёвые первыми.
 export async function attachOffers(env, events) {
   if (!events.length) return;
@@ -1303,8 +1422,10 @@ export async function attachOffers(env, events) {
   }
   for (const e of events) {
     if (e.offers_json) {
-      e.offers = JSON.parse(e.offers_json).map((o, i) => ({ id: `a/${e.id}/${i}`, event_id: e.id, seller: o.seller, url: o.url,
+      const all = JSON.parse(e.offers_json).map((o, i) => ({ id: `a/${e.id}/${i}`, event_id: e.id, seller: o.seller, url: o.url,
         price_from: o.price, currency: o.currency, clicks: i === 0 ? e.clicks : 0 }));
+      if (all.some((o) => seats.seatRef(o.url))) e.seats = true; // можно составить заявку на место
+      e.offers = cinemasOnly(e, all);
     } else e.offers = offers.filter((o) => o.event_id === e.id);
     delete e.offers_json; delete e.ext_key;
   }

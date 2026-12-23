@@ -7,7 +7,7 @@
 //
 // Источники (у каждого своя функция ниже): Афиша.ру (все города РФ, концерты/театр/стендап/
 // детям/выставки + кино по кинотеатрам), Кассир.ру (крупные города), Тикетпро, BezKassira,
-// afisha.me (кино Минска по кинотеатрам).
+// afisha.me (кино Минска по кинотеатрам), 24afisha (Беларусь: события с выбором места).
 import { writeFileSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 
@@ -58,7 +58,7 @@ async function slot() {
 function release() { active--; const n = queue.shift(); if (n) n(); }
 // Не больше HOST_LIMIT запросов к одному сайту одновременно: Афиша и Кассир иначе отвечают 429.
 const HOST_LIMIT = Number(args.perhost || 4);
-const HOST_LIMITS = { "by.kinoafisha.info": 2 }; // отвечает 403, если спрашивать чаще
+const HOST_LIMITS = { "by.kinoafisha.info": 2, "24afisha.by": 2 }; // отвечает 403, если спрашивать чаще
 async function hostSlot(h) {
   while (h.active >= (HOST_LIMITS[h.name] || HOST_LIMIT) || Date.now() < h.pauseUntil) await new Promise((r) => setTimeout(r, 200));
   h.active++;
@@ -474,7 +474,81 @@ async function kinoafishaBY() {
   log(`kinoafisha.by ${cities.size} cities, ${cinemas} cinemas, ${n} film offers`);
 }
 
-const SOURCES = { afisha, kassir, ticketpro, bezkassira, afishame: afishaMe, kinoafisha: kinoafishaBY };
+// ---------- 24afisha: события, где можно выбрать место (заявка на место в приложении) ----------
+// Разделы городов из карты сайта. Кино: одна ссылка на фильм в городе. Остальное: событие на каждую дату
+// с площадкой. Хвост ссылки #p<событие>-c<город> нужен воркеру (src/seats.js), покупателю он не мешает.
+// Порядок разделов = приоритет: событие бывает сразу в «Театре», «Детям» и «Новом году», берём первый.
+const A24_HINT = { kino: "movie", puppettheatre: "kids", batleika: "kids", theatre: "theatre", bolshoj: "theatre", gorkogo: "theatre",
+  moltheatre: "theatre", bresttheatre: "theatre", gomeldrama: "theatre", slonimteatr: "theatre", sport: "sport", vistavki: "expo", circus: "",
+  concert: "", festival: "", "kz-minsk": "", domoficerov: "", belgosfilarmoniya: "", vitebskayafilarmoniya: "", "centr-kulturi-vitebsk": "",
+  kids: "kids", "novogodnie-prazdniki": "kids" };
+const A24_API = "https://abws.bycard.by/api/v4/public/";
+const A24_RANK = Object.keys(A24_HINT);
+// На странице раздела только 24 события, остальные видны на страницах по дням (/ДДММГГГГ): кино и «Детям» на
+// неделю вперёд, театры и концерты на два месяца.
+function a24Soon(cat, d) {
+  const days = (Date.parse(`${d.slice(5)}-${d.slice(3, 5)}-${d.slice(1, 3)}`) - Date.parse(TODAY)) / 86400e3;
+  return days >= 0 && days <= (/^(kino|kids|novogodnie-prazdniki)$/.test(cat) ? 7 : 60);
+}
+async function afisha24() {
+  const map = await get("https://24afisha.by/sitemaps/categoriesChunk1.xml");
+  const pages = [...map.matchAll(/<loc>https:\/\/24afisha\.by\/ru\/([a-z0-9_-]+)\/events\/([a-z0-9_-]+)(\/\d{8})?</g)]
+    .map((m) => ({ city: m[1], cat: m[2], day: m[3] || "" })).filter((p) => p.cat in A24_HINT && (!p.day || a24Soon(p.cat, p.day)));
+  const found = new Map();
+  await pmap(pages, async (p) => {
+    const html = await get(`https://24afisha.by/ru/${p.city}/events/${p.cat}${p.day}`, 2);
+    if (!html) return;
+    let d = null;
+    try { d = nuxtList(html); } catch {}
+    if (!d || !d.city) return;
+    for (const it of d.items || []) {
+      const key = p.city + "/" + it?.id;
+      const rank = A24_RANK.indexOf(p.cat);
+      if (!it?.slug || !it.onSale || found.get(key)?.rank <= rank) continue;
+      found.set(key, { ...it, rank, city: p.city, cityId: d.city.id, cityName: d.city.name, hint: it.type?.slug === "kino" ? "movie" : A24_HINT[p.cat] });
+    }
+  });
+  // Раздел кассы точнее догадки по названию: балет «Спартак» — это театр, а не футбол.
+  let n = 0;
+  await pmap([...found.values()], async (it) => {
+    const url = `https://24afisha.by/ru/${it.city}/event/${it.slug}#p${it.id}-c${it.cityId}`;
+    const image = it.image?.url ? "https://abws.bycard.by" + it.image.url : "";
+    const offer = { seller: "24afisha", url, price: it.minPriceMinor > 0 ? it.minPriceMinor / 100 : null, currency: "BYN" };
+    if (it.hint === "movie") { add({ title: it.name, category: "movie", city: it.cityName, venue: "", date: FILM_DATE, image, description: "" }, offer); n++; return; }
+    let j = null;
+    try { j = JSON.parse(await get(`${A24_API}schedule/performance/${it.id}?lang=ru&city=${it.cityId}`, 2)); } catch {}
+    if (!j) return;
+    const text = j.performances?.[it.id]?.shortDescription || "";
+    const days = new Map();
+    for (const s of j.sessions || []) if (s.sellable && !days.has(day(s.startsAt))) days.set(day(s.startsAt), s);
+    for (const [date, s] of [...days].slice(0, 12)) {
+      const venue = j.venues?.[s.venueId]?.name || "";
+      add({ title: it.name, category: it.hint || classify(clean(it.name), "", clean(text), venue), city: it.cityName, venue, date, image, description: text }, offer);
+      n++;
+    }
+  });
+  log(`24afisha ${pages.length} pages, ${found.size} events, ${n} offers`);
+}
+// Список событий на странице 24afisha (Nuxt): __NUXT_DATA__ — массив, где значения ссылаются друг на друга по номеру.
+function nuxtList(html) {
+  const a = html.indexOf('id="__NUXT_DATA__"');
+  if (a < 0) return null;
+  const from = html.indexOf(">", a) + 1;
+  const d = JSON.parse(html.slice(from, html.indexOf("</script>", from)));
+  const val = (i, depth = 0) => {
+    if (!Number.isInteger(i) || i < 0 || i >= d.length || depth > 6) return null;
+    const v = d[i];
+    if (Array.isArray(v)) return typeof v[0] === "string" ? val(v[1], depth + 1) : v.map((x) => val(x, depth + 1));
+    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, val(x, depth + 1)]));
+    return v;
+  };
+  const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
+  const list = d.find((v) => isObj(v) && "paging" in v && "items" in v);
+  const city = d.find((v) => isObj(v) && "currentCity" in v);
+  return { items: list ? val(list.items) : [], city: city ? val(city.currentCity) : null };
+}
+
+const SOURCES = { afisha, kassir, ticketpro, bezkassira, afishame: afishaMe, kinoafisha: kinoafishaBY, afisha24 };
 
 const t0 = Date.now();
 await pmap(Object.entries(SOURCES).filter(([k]) => !ONLY || ONLY.includes(k)), async ([k, fn]) => {

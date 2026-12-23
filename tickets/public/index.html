@@ -158,6 +158,40 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
 .ven header span{color:var(--muted);font-weight:500;font-size:13px;white-space:nowrap}
 .ven .offers{margin-top:8px}
 
+/* ---------- Заявка на место ---------- */
+.seat-cta{border:2px solid var(--accent);border-radius:18px;padding:14px;margin-top:16px;background:var(--surface)}
+.seat-cta p{margin:0 0 12px;font-size:14px}
+.big{width:100%;min-height:52px;border:0;border-radius:14px;background:var(--accent);color:var(--on-accent);font:900 15px/1.15 var(--display);text-transform:uppercase;padding:12px;cursor:pointer}
+.big:disabled{background:var(--line);color:var(--muted);cursor:default}
+.big.alt{background:transparent;border:1.5px solid var(--line2);color:var(--ink);font:600 15px var(--body);text-transform:none;margin-top:8px}
+#seat-sheet .box{max-height:94vh;min-height:60vh;padding-bottom:0}
+#seat-sheet .pick{flex-wrap:wrap;overflow:visible}
+.seat-foot{position:sticky;bottom:0;z-index:2;background:var(--bg);border-top:1px solid var(--line);margin:18px -16px 0;padding:10px 16px calc(14px + env(safe-area-inset-bottom))}
+.seat-foot p{margin:0 0 8px;font-size:14px;color:var(--muted)}
+.hall{position:relative;background:var(--surface);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.hall .scr{overflow:auto;max-height:52vh;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.hall svg{display:block;margin:auto;touch-action:pan-x pan-y}
+.hall .zoom{position:absolute;right:8px;bottom:8px;display:flex;gap:6px}
+.hall .zoom button{width:40px;height:40px;border-radius:12px;border:1px solid var(--line2);background:var(--bg);font-size:20px;font-weight:700;cursor:pointer}
+.seat circle{fill:var(--bg);stroke:var(--accent);stroke-width:1.5}
+.seat text{fill:var(--ink);font:600 10px var(--body);text-anchor:middle;pointer-events:none}
+.seat{cursor:pointer;outline:none}.seat:focus-visible circle{stroke:var(--ink);stroke-width:3}
+.seat.busy circle{fill:var(--line);stroke:var(--line)}.seat.busy text{fill:var(--muted)}
+.seat.on circle{fill:var(--accent);stroke:var(--accent)}.seat.on text{fill:var(--on-accent)}
+.seat.busy.on circle{fill:var(--line);stroke:var(--danger);stroke-width:2.5}.seat.busy.on text{fill:var(--ink)}
+.hall .lb{fill:var(--muted);font:600 11px var(--body);text-anchor:middle}
+.legend{display:flex;gap:14px;flex-wrap:wrap;margin:8px 0 0;font-size:13px;color:var(--muted)}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:50%;border:1.5px solid var(--accent);margin-right:5px;vertical-align:-1px}
+.legend i.b{background:var(--line);border-color:var(--line)}.legend i.o{background:var(--accent)}
+.answer{background:var(--surface);border:1px solid var(--line);border-radius:18px;overflow:hidden;margin-top:14px}
+.answer .hd{background:var(--accent);color:var(--on-accent);padding:14px 16px}
+.answer .hd.no{background:var(--ink);color:var(--bg)}
+.answer .hd b{display:block;font:900 21px/1.1 var(--display);text-transform:uppercase;margin-bottom:3px}
+.answer .bd{padding:14px 16px}
+.answer dl{display:grid;grid-template-columns:auto 1fr;gap:5px 14px;margin:0 0 12px;font-size:15px}
+.answer dt{color:var(--muted)}.answer dd{margin:0;font-weight:600;text-align:right}
+.rq{display:flex;justify-content:space-between;gap:10px;align-items:center;border-top:1px solid var(--line);padding:10px 0;font-size:14px}
+
 /* ---------- Заставка «Веер»: только transform и opacity ---------- */
 #splash{--s:min(19vw,84px);position:fixed;inset:0;z-index:100;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:calc(var(--s)*.6);overflow:hidden}
 #splash .sp-stage{perspective:1100px;perspective-origin:50% 40%}
@@ -350,6 +384,15 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
 <button class="fab" id="fab" hidden></button>
 
 <!-- Жалоба на лот / скрыть продавца -->
+<!-- Заявка на место -->
+<div class="sheet" id="seat-sheet"><div class="box">
+  <div class="fam-head">
+    <div style="min-width:0"><p class="meta" id="st-sub" style="margin:0"></p><h2 id="st-title">Заявка на место</h2></div>
+    <button class="icon-btn" id="st-close" aria-label="Назад к событию">✕</button>
+  </div>
+  <div id="st-body"></div>
+  <div class="seat-foot" id="st-foot"></div>
+</div></div>
 <div class="sheet" id="report-sheet"><div class="box">
   <h2>Что не так?</h2>
   <p class="meta" id="r-title" style="margin:0 0 10px"></p>
@@ -369,6 +412,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
   <p class="who" id="p-name"></p>
   <p class="meta" id="p-user" style="margin:4px 0 0"></p>
   <div class="actions" style="margin-top:12px"><button class="btn" id="p-mylots">Мои лоты</button><button class="btn ghost" id="p-channel" hidden>Наш канал</button></div>
+  <div id="p-seats"></div>
   <div class="web-only" id="p-web">
     <div id="p-login"></div>
     <div class="actions" style="margin-top:10px;flex-wrap:wrap"><button class="btn ghost" id="p-open-tg">Открыть в Telegram</button><button class="btn ghost" id="p-logout" hidden>Выйти</button></div>
@@ -806,6 +850,11 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
         el("div", { class: "pick" }, dates.map(function (d) { var x = new Date(d + "T12:00:00"); return pk(x.toLocaleDateString("ru-RU", { weekday: "short", day: "numeric", month: "short" }), fromText(byDate[d]), d === f.date, function () { f.date = d; paintFamily(); }); }))]));
     }
     var evs = f.category === "movie" ? inCity : (byDate[f.date] || []);
+    // Касса показывает схему зала: предлагаем заявку на конкретное место.
+    var seatEv = evs.filter(function (e) { return e.seats; })[0] || inCity.filter(function (e) { return e.seats; })[0];
+    if (seatEv) box.appendChild(el("div", { class: "seat-cta" }, [
+      el("p", { text: "Знаете, где хотите сидеть? Составьте заявку, и бот проверит эти места." }),
+      el("button", { class: "big", text: "Искать по расширенным параметрам", onclick: function () { haptic(); openSeats(seatEv, f.category === "movie" ? null : f.date); } })]));
     // Площадки: у кино площадка = кинотеатр-продавец, у остального = venue события. Внутри продавцы, дешёвые первыми.
     var vens = {}, vlist = [];
     evs.forEach(function (e) {
@@ -1158,6 +1207,257 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
     if (tg && tg.showConfirm) tg.showConfirm("Удалить событие?", function (ok) { if (ok) go(); }); else if (confirm("Удалить событие?")) go();
   };
 
+  // ---------- Заявка на место: площадка → дата → зал → время → места ----------
+  var ST = null, stSeq = 0;
+  var IF_BUSY = [["near", "Предложить места рядом"], ["time", "Предложить другое время"], ["only", "Только эти места"]];
+  function openSeats(ev, date) {
+    var my = ++stSeq;
+    ST = { ev: ev, plan: null, venue: null, date: date || null, hall: null, sid: null, sec: null, seats: [], mode: "near", halls: {}, map: {}, zoom: 1, result: null, err: "" };
+    $("st-sub").textContent = ev.title + " · " + ev.city;
+    openSheet("seat-sheet"); paintSeats(true);
+    api("/api/seats/schedule?event=" + ev.id).then(function (d) {
+      if (my !== stSeq) return;
+      ST.plan = d;
+      if (d.venues.length === 1) ST.venue = d.venues[0].id;
+      stFix(); paintSeats();
+    }).catch(function (e) { if (my === stSeq) { ST.err = e.message; paintSeats(); } });
+  }
+  $("st-close").onclick = function () { stSeq++; $("seat-sheet").classList.remove("open"); };
+  function uniq(a) { return a.filter(function (x, i) { return a.indexOf(x) === i; }); }
+  function stSessions(noDate) {
+    return ST.plan.sessions.filter(function (s) { return s.venue === ST.venue && (noDate || s.date === ST.date); });
+  }
+  // После каждого выбора: сбрасываем то, что больше не подходит, и выбираем единственный вариант сами.
+  function stFix() {
+    if (ST.venue == null) return;
+    var dates = uniq(stSessions(true).map(function (s) { return s.date; }));
+    if (dates.indexOf(ST.date) < 0) ST.date = dates.length === 1 ? dates[0] : null;
+    if (!ST.date) { ST.hall = ST.sid = ST.sec = null; ST.seats = []; return; }
+    var list = stSessions(), my = stSeq;
+    list.forEach(function (s) {
+      if (ST.halls[s.sid] !== undefined) return;
+      ST.halls[s.sid] = null; // спрашиваем
+      api("/api/seats/hall?sid=" + s.sid).then(function (h) { return h; }, function () { return { hall: "Зал", sections: [], bad: true }; })
+        .then(function (h) { if (my !== stSeq) return; ST.halls[s.sid] = h; stFix(); paintSeats(); });
+    });
+    if (list.some(function (s) { return !ST.halls[s.sid]; })) return;
+    var halls = uniq(list.map(function (s) { return ST.halls[s.sid].hall; }));
+    if (halls.indexOf(ST.hall) < 0) ST.hall = halls.length === 1 ? halls[0] : null;
+    var times = list.filter(function (s) { return ST.halls[s.sid].hall === ST.hall; });
+    if (!times.some(function (s) { return s.sid === ST.sid; })) { ST.sid = times.length === 1 ? times[0].sid : null; ST.sec = null; ST.seats = []; }
+    if (!ST.sid) return;
+    var secs = ST.halls[ST.sid].sections;
+    if (!secs.some(function (c) { return c.id === ST.sec; })) { ST.sec = secs.length === 1 ? secs[0].id : null; ST.seats = []; }
+    if (ST.sec) loadPlaces();
+  }
+  function stKey() { return ST.sid + "/" + ST.sec; }
+  function loadPlaces() {
+    var k = stKey(), my = stSeq;
+    if (ST.map[k]) return;
+    ST.map[k] = { loading: true };
+    api("/api/seats/places?sid=" + ST.sid + "&sec=" + ST.sec).then(function (d) { return d; }, function (e) { return { err: e.message }; })
+      .then(function (d) { if (my !== stSeq) return; ST.map[k] = d; paintSeats(); });
+  }
+  function stSession() { return ST.plan && ST.plan.sessions.filter(function (s) { return s.sid === ST.sid; })[0]; }
+  function stVenue() { return ST.plan && ST.plan.venues.filter(function (v) { return v.id === ST.venue; })[0]; }
+  function seatText(list) {
+    var rows = [], by = {};
+    list.forEach(function (s) { if (!by[s.row]) { by[s.row] = []; rows.push(s.row); } by[s.row].push(s.place); });
+    return rows.map(function (r) {
+      var p = by[r].sort(function (a, b) { return a - b; });
+      return (r ? "ряд " + r + ", " : "") + (p.length > 1 ? "места " : "место ") + p.join(", ");
+    }).join("; ");
+  }
+  function total(list) { return list.every(function (s) { return s.price != null; }) ? money(list.reduce(function (n, s) { return n + s.price; }, 0), "BYN") : ""; }
+  function stStep(n, title, kids) { return el("section", { class: "fam-step" }, [el("h3", {}, [el("b", { text: String(n) }), title])].concat(kids)); }
+  function dayName(d) { return new Date(d + "T12:00:00").toLocaleDateString("ru-RU", { weekday: "short" }); }
+
+  function paintSeats(top) {
+    var box = $("st-body"), foot = $("st-foot"), sheet = $("seat-sheet").querySelector(".box"), y = sheet.scrollTop;
+    var scr = box.querySelector(".hall .scr"), keep = scr && scr.getAttribute("data-k") === stKey() ? [scr.scrollLeft, scr.scrollTop] : null;
+    box.textContent = ""; foot.textContent = ""; foot.hidden = true;
+    $("st-title").textContent = ST.result ? (ST.result.free ? "Готово" : "Ответ бота") : "Заявка на место";
+    if (ST.result) { paintAnswer(box); sheet.scrollTop = 0; return; }
+    if (ST.err) { box.appendChild(el("p", { class: "empty", text: ST.err })); return; }
+    if (!ST.plan) { box.appendChild(el("p", { class: "empty", text: "Загружаем сеансы…" })); return; }
+    if (!ST.plan.sessions.length) { box.appendChild(el("p", { class: "empty", text: "Сеансов в продаже сейчас нет." })); return; }
+    var movie = ST.ev.category === "movie", n = 1;
+    function set(k, v) { return function () { ST[k] = v; stFix(); paintSeats(); }; }
+    box.appendChild(stStep(n++, movie ? "Кинотеатр" : "Площадка", [el("div", { class: "pick" }, ST.plan.venues.map(function (v) {
+      var ps = ST.plan.sessions.filter(function (s) { return s.venue === v.id && s.price != null; }).map(function (s) { return s.price; });
+      return pk(v.name.replace(/^Кинотеатр\s+/, ""), ps.length ? "от " + money(Math.min.apply(null, ps), "BYN") : "цена в кассе", v.id === ST.venue, set("venue", v.id));
+    }))]));
+    var miss = [];
+    if (ST.venue == null) miss.push(movie ? "кинотеатр" : "площадку");
+    else {
+      var dates = uniq(stSessions(true).map(function (s) { return s.date; })).sort();
+      box.appendChild(stStep(n++, "Дата", [el("div", { class: "pick" }, dates.slice(0, 40).map(function (d) {
+        return pk(new Date(d + "T12:00:00").toLocaleDateString("ru-RU", { day: "numeric", month: "long" }), dayName(d), d === ST.date, set("date", d)); }))]));
+      if (!ST.date) miss.push("дату");
+    }
+    if (ST.date && ST.venue != null) {
+      var list = stSessions(), wait = list.some(function (s) { return !ST.halls[s.sid]; });
+      if (wait) { box.appendChild(stStep(n++, "Зал", [el("p", { class: "meta", text: "Загружаем залы…" })])); miss.push("зал"); }
+      else {
+        var halls = uniq(list.map(function (s) { return ST.halls[s.sid].hall; })).sort(function (a, b) { return a.localeCompare(b, "ru", { numeric: true }); });
+        box.appendChild(stStep(n++, "Зал", [el("div", { class: "pick" }, halls.map(function (h) {
+          var c = list.filter(function (s) { return ST.halls[s.sid].hall === h; }).length;
+          return pk(/^\d+$/.test(h) ? "Зал " + h : h, nPlural(c, "сеанс", "сеанса", "сеансов"), h === ST.hall, set("hall", h)); }))]));
+        if (!ST.hall) miss.push("зал");
+        else {
+          box.appendChild(stStep(n++, "Время", [el("div", { class: "pick" }, list.filter(function (s) { return ST.halls[s.sid].hall === ST.hall; }).map(function (s) {
+            return pk(s.time, [s.price != null ? "от " + money(s.price, "BYN") : "", s.tags.join(" ")].filter(Boolean).join(" · "), s.sid === ST.sid, set("sid", s.sid)); }))]));
+          if (!ST.sid) miss.push("время");
+        }
+      }
+    }
+    if (ST.sid) {
+      var secs = ST.halls[ST.sid].sections;
+      if (!secs.length) {
+        box.appendChild(el("p", { class: "warn", style: "margin-top:18px", text: "На этот сеанс касса не показывает места: билеты без мест или схема временно недоступна." }));
+        box.appendChild(el("button", { class: "big", text: "Открыть кассу", onclick: function () { stBuy(ST.sid); } }));
+        return;
+      }
+      if (secs.length > 1) box.appendChild(stStep(n++, "Сектор", [el("div", { class: "pick" }, secs.map(function (c) { return pk(c.name, nPlural(c.all, "место", "места", "мест"), c.id === ST.sec, set("sec", c.id)); }))]));
+      if (!ST.sec) miss.push("сектор");
+      else {
+        var m = ST.map[stKey()] || { loading: true };
+        box.appendChild(stStep(n++, "Места", [
+          el("p", { class: "meta", style: "margin:0 0 9px", text: "Нажмите на нужные места, до шести. Занятые тоже можно: бот проследит, не освободятся ли они." }),
+          m.loading ? el("p", { class: "meta", text: "Загружаем схему зала…" }) : m.err ? el("p", { class: "err", text: m.err }) : hallMap(m, true),
+          m.seats ? el("div", { class: "legend" }, [el("span", {}, [el("i"), "свободно"]), el("span", {}, [el("i", { class: "b" }), "занято"]), el("span", {}, [el("i", { class: "o" }), "ваш выбор"])]) : null,
+        ]));
+        box.appendChild(stStep(n++, "Если места заняты", [el("div", { class: "pick" }, IF_BUSY.map(function (x) {
+          return el("button", { class: "pk" + (ST.mode === x[0] ? " on" : ""), onclick: function () { haptic(); ST.mode = x[0]; paintSeats(); } }, [el("b", { text: x[1] })]); }))]));
+        if (!ST.seats.length) miss.push("места");
+      }
+    }
+    foot.hidden = false;
+    var sum = total(ST.seats);
+    foot.appendChild(el("p", { text: miss.length ? "Осталось выбрать: " + miss.join(", ") : seatText(ST.seats) + (sum ? " · " + sum : "") }));
+    var b = el("button", { class: "big", text: ST.busy ? "Проверяем места…" : "Найти эти места", onclick: stFind });
+    b.disabled = !!miss.length || !!ST.busy; foot.appendChild(b);
+    var now = box.querySelector(".hall .scr");
+    if (now) { if (keep) { now.scrollLeft = keep[0]; now.scrollTop = keep[1]; } else now.scrollLeft = (now.scrollWidth - now.clientWidth) / 2; }
+    sheet.scrollTop = top ? 0 : y;
+  }
+
+  // Схема сектора. Координаты касс в разных единицах: масштаб берём по расстоянию между соседними местами.
+  function hallMap(m, tap, mark) {
+    var NS = "http://www.w3.org/2000/svg", seats = m.seats, k = stKey();
+    function sv(t, a) { var x = document.createElementNS(NS, t); for (var i in a) x.setAttribute(i, a[i]); return x; }
+    if (!seats.length) return el("p", { class: "meta", text: "В этом секторе нет мест на схеме." });
+    var rows = {}, gap = Infinity;
+    seats.forEach(function (s) { (rows[s.row] = rows[s.row] || []).push(s); });
+    Object.keys(rows).forEach(function (r) {
+      rows[r].sort(function (a, b) { return a.x - b.x || a.y - b.y; });
+      for (var i = 1; i < rows[r].length; i++) { var d = Math.hypot(rows[r][i].x - rows[r][i - 1].x, rows[r][i].y - rows[r][i - 1].y); if (d > 0.01 && d < gap) gap = d; }
+    });
+    if (gap === Infinity) gap = 1;
+    var xs = seats.map(function (s) { return s.x; }), ys = seats.map(function (s) { return s.y; });
+    var x0 = Math.min.apply(null, xs), y0 = Math.min.apply(null, ys), w = Math.max.apply(null, xs) - x0, h = Math.max.apply(null, ys) - y0;
+    var room = Math.min(560, window.innerWidth) - 34, L = 30, U = Math.max(24, Math.min(34, (room - 2 * L) / (w / gap + 1))) * ST.zoom, u = U / gap, R = U * 0.43;
+    // Подписи кассы вокруг мест (сцена, номера рядов) оставляем, если они рядом со схемой.
+    var labels = (m.labels || []).filter(function (l) { return l.y >= y0 - 4 * gap && l.y <= y0 + h + 4 * gap && l.x >= x0 - 3 * gap && l.x <= x0 + w + 3 * gap; });
+    var up = Math.max(0, y0 - Math.min.apply(null, [y0].concat(labels.map(function (l) { return l.y; })))) * u;
+    var dn = Math.max(0, Math.max.apply(null, [0].concat(labels.map(function (l) { return l.y - y0 - h; })))) * u;
+    // Первый ряд всегда ближе к экрану или сцене: по нему понимаем, с какой стороны подписать.
+    var first = rows["1"] && (rows["1"][0].y - y0) < h / 2, T = 26;
+    var W = Math.max(room, w * u + U + 2 * L), H = h * u + U + up + dn + T + 14, ox = (W - w * u) / 2, oy = (first || !rows["1"] ? T : 8) + up + U / 2;
+    var g = sv("svg", { width: Math.round(W), height: Math.round(H), role: "group", "aria-label": "Схема зала" });
+    if (rows["1"]) {
+      var cap = sv("text", { class: "lb", x: W / 2, y: first ? 16 : H - 8 }); cap.textContent = ST.ev.category === "movie" ? "ЭКРАН" : "СЦЕНА"; g.appendChild(cap);
+    }
+    if (!labels.length) Object.keys(rows).forEach(function (r) {
+      var a = rows[r][0], t = sv("text", { class: "lb", x: ox + (a.x - x0) * u - U / 2 - 10, y: oy + (a.y - y0) * u + 4 }); t.textContent = r; g.appendChild(t);
+    });
+    labels.forEach(function (l) { var t = sv("text", { class: "lb", x: ox + (l.x - x0) * u, y: oy + (l.y - y0) * u + 4 }); t.textContent = l.t; g.appendChild(t); });
+    var chosen = {}; (mark || ST.seats).forEach(function (s) { chosen[s.id] = 1; });
+    var byId = {};
+    seats.forEach(function (s) {
+      byId[s.id] = s;
+      var c = "seat" + (s.free ? "" : " busy") + (chosen[s.id] ? " on" : "");
+      var n = sv("g", { class: c, "data-id": s.id, "aria-label": "Ряд " + s.row + ", место " + s.place + (s.free ? (s.price != null ? ", " + money(s.price, "BYN") : "") : ", занято") });
+      if (tap) { n.setAttribute("role", "button"); n.setAttribute("tabindex", "0"); n.setAttribute("aria-pressed", chosen[s.id] ? "true" : "false"); }
+      n.appendChild(sv("circle", { cx: ox + (s.x - x0) * u, cy: oy + (s.y - y0) * u, r: R }));
+      var t = sv("text", { x: ox + (s.x - x0) * u, y: oy + (s.y - y0) * u + 3.5 }); t.textContent = s.place; n.appendChild(t);
+      g.appendChild(n);
+    });
+    function hit(e) {
+      var t = e.target.closest && e.target.closest(".seat"), s = t && byId[t.getAttribute("data-id")];
+      if (!s) return;
+      if (e.type === "keydown") { if (e.key !== "Enter" && e.key !== " ") return; e.preventDefault(); }
+      haptic();
+      if (chosen[s.id]) ST.seats = ST.seats.filter(function (x) { return x.id !== s.id; });
+      else if (ST.seats.length >= 6) return alertMsg("В одной заявке до шести мест");
+      else ST.seats = ST.seats.concat([s]);
+      paintSeats();
+    }
+    if (tap) { g.addEventListener("click", hit); g.addEventListener("keydown", hit); }
+    var scr = el("div", { class: "scr", "data-k": k }); scr.appendChild(g);
+    return el("div", { class: "hall" }, [scr, tap ? el("div", { class: "zoom" }, [
+      el("button", { text: "−", "aria-label": "Уменьшить", onclick: function () { ST.zoom = Math.max(0.5, ST.zoom / 1.3); paintSeats(); } }),
+      el("button", { text: "+", "aria-label": "Увеличить", onclick: function () { ST.zoom = Math.min(2.5, ST.zoom * 1.3); paintSeats(); } })]) : null]);
+  }
+
+  function stBody() { return { event: ST.ev.id, sid: ST.sid, sec: ST.sec, seats: ST.seats.map(function (s) { return s.id; }), mode: ST.mode }; }
+  function stFind() {
+    var my = stSeq; ST.busy = true; paintSeats();
+    api("/api/seats/check", { method: "POST", body: stBody() }).then(function (d) { if (my === stSeq) { ST.busy = false; ST.result = d; ST.watching = false; paintSeats(); } })
+      .catch(function (e) { if (my !== stSeq) return; ST.busy = false; delete ST.map[stKey()]; ST.seats = []; stFix(); paintSeats(); alertMsg(e.message); });
+  }
+  function stBuy(sid) { openLink(ORIGIN + "/api/go/s/" + ST.ev.id + "/" + sid); }
+  function stFacts(seats, time) {
+    var s = stSession(), v = stVenue(), sum = total(seats), rows = [
+      [ST.ev.category === "movie" ? "Кинотеатр" : "Площадка", v ? v.name : ""], ["Когда", fmtDate(s.date) + ", " + time],
+      ["Зал", ST.hall], ["Места", seatText(seats)], ["Цена", sum]];
+    var dl = el("dl"); rows.forEach(function (r) { if (r[1]) { dl.appendChild(el("dt", { text: r[0] })); dl.appendChild(el("dd", { text: r[1] })); } });
+    return dl;
+  }
+  function paintAnswer(box) {
+    var r = ST.result, s = stSession(), hint = "В кассе откроется этот сеанс. Нажмите там эти места на схеме.";
+    var buy = function (sid) { return [el("p", { class: "meta", style: "margin:0 0 10px", text: hint }), el("button", { class: "big", text: "Перейти к покупке", onclick: function () { stBuy(sid); } })]; };
+    if (r.free) box.appendChild(el("div", { class: "answer" }, [el("div", { class: "hd" }, [el("b", { text: "Места свободны" }), seatText(r.wanted)]),
+      el("div", { class: "bd" }, [stFacts(r.wanted, s.time)].concat(buy(ST.sid)))]));
+    else {
+      var a = r.alt, busy = r.wanted.filter(function (x) { return !x.free; });
+      var lead = !a ? (ST.mode === "only" ? "Включите слежение: бот напишет, если места освободятся." : "Другие места не нашлись. Включите слежение: бот напишет, если ваши освободятся.")
+        : a.kind === "time" ? "Те же места свободны в " + a.time : a.together ? "Свободны места рядом" : "Свободны ближайшие места, но не подряд";
+      box.appendChild(el("div", { class: "answer" }, [
+        el("div", { class: "hd no" }, [el("b", { text: busy.length === r.wanted.length ? (busy.length > 1 ? "Эти места заняты" : "Это место занято") : "Часть мест занята" }), seatText(busy) + ", " + s.time]),
+        el("div", { class: "bd" }, [el("p", { style: "margin:0 0 10px;font-weight:600", text: lead })].concat(a ? [stFacts(a.seats, a.time || s.time)].concat(buy(a.sid)) : []))]));
+      box.appendChild(ST.watching ? el("p", { class: "warn", style: "margin-top:10px", text: "Слежение включено. Бот проверяет места каждые 15 минут и напишет вам в Telegram. Заявки видны в профиле." })
+        : el("button", { class: "big alt", text: "Следить за моими местами", onclick: stWatch }));
+    }
+    box.appendChild(el("button", { class: "big alt", style: "margin-bottom:18px", text: "Изменить заявку", onclick: function () { ST.result = null; delete ST.map[stKey()]; stFix(); paintSeats(); } }));
+  }
+  function stWatch() {
+    if (!cfg.user) return needLogin("чтобы бот написал вам о местах");
+    var my = stSeq;
+    // Бот может писать только тем, кто разрешил: Telegram спросит, если ещё не спрашивал.
+    var ask = function (go) { if (tg && tg.requestWriteAccess && tg.isVersionAtLeast && tg.isVersionAtLeast("6.9")) tg.requestWriteAccess(function (ok) { if (ok) go(); else alertMsg("Без разрешения бот не сможет вам написать."); }); else go(); };
+    ask(function () {
+      api("/api/seats/requests", { method: "POST", body: stBody() }).then(function () { if (my === stSeq) { ST.watching = true; paintSeats(); } })
+        .catch(function (e) { alertMsg(e.message); });
+    });
+  }
+  // Мои заявки в профиле
+  function loadRequests() {
+    var box = $("p-seats"); box.textContent = "";
+    if (!cfg.user) return;
+    api("/api/seats/requests").then(function (d) {
+      box.textContent = "";
+      if (!d.requests.length) return;
+      box.appendChild(el("label", { text: "Мои заявки на места" }));
+      d.requests.forEach(function (r) {
+        box.appendChild(el("div", { class: "rq" }, [
+          el("div", { style: "min-width:0" }, [el("b", { text: r.title }), el("div", { class: "meta", text: [r.venue, fmtDate(r.starts.slice(0, 10)) + " " + r.starts.slice(11), r.seat_text].join(" · ") }),
+            el("div", { class: "meta", text: r.status === "found" ? "Места освобождались, бот написал вам" : "Бот следит за местами" })]),
+          el("button", { class: "btn danger", text: "Удалить", onclick: function () { api("/api/seats/requests/" + r.id, { method: "DELETE" }).then(loadRequests).catch(function (e) { alertMsg(e.message); }); } })]));
+      });
+    }).catch(function () {});
+  }
+
   // ---------- Профиль и темы ----------
   var THEMES = [
     { id: "cream", name: "Молочный", bg: "#F3EFE6", accent: "#6B4BFF", head: "#F3EFE6" },
@@ -1210,7 +1510,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
     $("p-mylots").hidden = !u;
     $("p-admin").hidden = !cfg.admin;
     paintReferral();
-    openSheet("profile-sheet"); haptic();
+    openSheet("profile-sheet"); haptic(); loadRequests();
     if (u) api("/api/config").then(function (c) { cfg.referral = c.referral; paintReferral(); }).catch(function () {});
   };
 
