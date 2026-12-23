@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: "Источники через запятую (afisha,kassir,ticketpro,bezkassira,afishame,kinoafisha), пусто = все"
+        description: "Источники через запятую (afisha,kassir,ticketpro,bezkassira,afishame,kinoafisha,afisha24), пусто = все"
         required: false
         default: ""
 
