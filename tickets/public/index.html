@@ -161,6 +161,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
 /* ---------- Заявка на место ---------- */
 .seat-cta{border:2px solid var(--accent);border-radius:18px;padding:14px;margin-top:16px;background:var(--surface)}
 .seat-cta p{margin:0 0 12px;font-size:14px}
+.ask2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.ask2>div{min-width:0}
 .big{width:100%;min-height:52px;border:0;border-radius:14px;background:var(--accent);color:var(--on-accent);font:900 15px/1.15 var(--display);text-transform:uppercase;padding:12px;cursor:pointer}
 .big:disabled{background:var(--line);color:var(--muted);cursor:default}
 .big.alt{background:transparent;border:1.5px solid var(--line2);color:var(--ink);font:600 15px var(--body);text-transform:none;margin-top:8px}
@@ -850,11 +851,17 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
         el("div", { class: "pick" }, dates.map(function (d) { var x = new Date(d + "T12:00:00"); return pk(x.toLocaleDateString("ru-RU", { weekday: "short", day: "numeric", month: "short" }), fromText(byDate[d]), d === f.date, function () { f.date = d; paintFamily(); }); }))]));
     }
     var evs = f.category === "movie" ? inCity : (byDate[f.date] || []);
-    // Касса показывает схему зала: предлагаем заявку на конкретное место.
-    var seatEv = evs.filter(function (e) { return e.seats; })[0] || inCity.filter(function (e) { return e.seats; })[0];
-    if (seatEv) box.appendChild(el("div", { class: "seat-cta" }, [
-      el("p", { text: "Знаете, где хотите сидеть? Составьте заявку, и бот проверит эти места." }),
-      el("button", { class: "big", text: "Искать по расширенным параметрам", onclick: function () { haptic(); openSeats(seatEv, f.category === "movie" ? null : f.date); } })]));
+    // Заявка есть у каждого события, где есть что купить. Если касса показывает схему зала, бот проверяет места,
+    // если нет — собираем пожелания и ведём к продавцу (openAsk).
+    var date = f.category === "movie" ? null : f.date, seatEvs = [];
+    evs.forEach(function (e) { if (e.seats && (f.category !== "movie" || !seatEvs.length) && !seatEvs.some(function (x) { return x.venue === e.venue; })) seatEvs.push(e); });
+    var others = evs.some(function (e) { return e.offers.some(function (o) { return !o.seats; }); });
+    var ask = function () { openAsk(f, evs, date); };
+    if (seatEvs.length || others) box.appendChild(el("div", { class: "seat-cta" }, [
+      el("p", { text: seatEvs.length ? "Знаете, где хотите сидеть? Составьте заявку, и бот проверит эти места." : "Знаете, какие билеты нужны? Составьте заявку: " + (f.category === "movie" ? "кинотеатр, дата, время, зал и места." : "дата, время, " + ASK[ASK_OF[f.category] || "stage"].title.toLowerCase().replace(" и ", ", ") + ", бюджет.") })]
+      .concat(seatEvs.length ? seatEvs.map(function (e) {
+        return el("button", { class: "big", style: "margin-top:8px", text: seatEvs.length > 1 ? "Искать места: " + e.venue : "Искать по расширенным параметрам", onclick: function () { haptic(); openSeats(e, date, others ? ask : null); } });
+      }) : [el("button", { class: "big", text: "Искать по расширенным параметрам", onclick: function () { haptic(); ask(); } })])));
     // Площадки: у кино площадка = кинотеатр-продавец, у остального = venue события. Внутри продавцы, дешёвые первыми.
     var vens = {}, vlist = [];
     evs.forEach(function (e) {
@@ -1210,9 +1217,9 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
   // ---------- Заявка на место: площадка → дата → зал → время → места ----------
   var ST = null, stSeq = 0;
   var IF_BUSY = [["near", "Предложить места рядом"], ["time", "Предложить другое время"], ["only", "Только эти места"]];
-  function openSeats(ev, date) {
+  function openSeats(ev, date, other) {
     var my = ++stSeq;
-    ST = { ev: ev, plan: null, venue: null, date: date || null, hall: null, sid: null, sec: null, seats: [], mode: "near", halls: {}, map: {}, zoom: 1, result: null, err: "" };
+    ST = { ev: ev, other: other, plan: null, venue: null, date: date || null, hall: null, sid: null, sec: null, seats: [], mode: "near", halls: {}, map: {}, zoom: 1, result: null, err: "" };
     $("st-sub").textContent = ev.title + " · " + ev.city;
     openSheet("seat-sheet"); paintSeats(true);
     api("/api/seats/schedule?event=" + ev.id).then(function (d) {
@@ -1278,15 +1285,16 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
     box.textContent = ""; foot.textContent = ""; foot.hidden = true;
     $("st-title").textContent = ST.result ? (ST.result.free ? "Готово" : "Ответ бота") : "Заявка на место";
     if (ST.result) { paintAnswer(box); sheet.scrollTop = 0; return; }
-    if (ST.err) { box.appendChild(el("p", { class: "empty", text: ST.err })); return; }
+    if (ST.err) { box.appendChild(el("p", { class: "empty", text: ST.err })); otherBtn(box); return; }
     if (!ST.plan) { box.appendChild(el("p", { class: "empty", text: "Загружаем сеансы…" })); return; }
-    if (!ST.plan.sessions.length) { box.appendChild(el("p", { class: "empty", text: "Сеансов в продаже сейчас нет." })); return; }
+    if (!ST.plan.sessions.length) { box.appendChild(el("p", { class: "empty", text: "Сеансов в продаже сейчас нет." })); otherBtn(box); return; }
     var movie = ST.ev.category === "movie", n = 1;
     function set(k, v) { return function () { ST[k] = v; stFix(); paintSeats(); }; }
     box.appendChild(stStep(n++, movie ? "Кинотеатр" : "Площадка", [el("div", { class: "pick" }, ST.plan.venues.map(function (v) {
       var ps = ST.plan.sessions.filter(function (s) { return s.venue === v.id && s.price != null; }).map(function (s) { return s.price; });
       return pk(v.name.replace(/^Кинотеатр\s+/, ""), ps.length ? "от " + money(Math.min.apply(null, ps), "BYN") : "цена в кассе", v.id === ST.venue, set("venue", v.id));
     }))]));
+    if (ST.venue == null) otherBtn(box);
     var miss = [];
     if (ST.venue == null) miss.push(movie ? "кинотеатр" : "площадку");
     else {
@@ -1441,6 +1449,118 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
         .catch(function (e) { alertMsg(e.message); });
     });
   }
+  // Продавцы, чьих залов бот не видит (mooon, Афиша, Кассир, Тикетпро…): открываем заявку без схемы.
+  function otherBtn(box) {
+    if (ST.other) box.appendChild(el("button", { class: "big alt", text: ST.ev.category === "movie" ? "Другой кинотеатр" : "Другой продавец", onclick: function () { haptic(); ST.other(); } }));
+  }
+
+  // ---------- Заявка без схемы зала: пожелания + ссылка продавца ----------
+  // Параметры зависят от раздела. title — заголовок шага, pick — варианты на выбор [поле, подпись, варианты],
+  // hall — подпись поля зала (нет — не спрашиваем), seat — спрашивать ряд и места, age — возраст ребёнка.
+  var ASK = {
+    movie: { title: "Зал и места", pick: [["kind", "Формат", ["2D", "3D", "IMAX", "VIP-зал", "С субтитрами"]]], hall: "Зал", seat: true },
+    stage: { title: "Места", pick: [["zone", "Где сидеть", ["Партер", "Амфитеатр", "Балкон", "Ложа"]]], hall: "Сектор", seat: true },
+    kids: { title: "Места и ребёнок", pick: [["zone", "Где сидеть", ["Ближе к сцене", "Середина", "У прохода", "Балкон"]]], age: true, seat: true },
+    standup: { title: "Места", pick: [["zone", "Где сидеть", ["У сцены", "Середина", "Дальше от сцены", "За столиком"]]], seat: true },
+    music: { title: "Зона и места", pick: [["zone", "Зона", ["Танцпол", "Фан-зона", "Сидячие места", "VIP"]]], hall: "Сектор", seat: true },
+    fest: { title: "Билет", pick: [["kind", "Билет", ["На один день", "Абонемент"]], ["zone", "Зона", ["Общая", "Фан-зона", "VIP"]]] },
+    party: { title: "Билет", pick: [["zone", "Билет", ["Обычный вход", "VIP", "Столик"]]] },
+    sport: { title: "Сектор и места", pick: [["zone", "Трибуна", ["Центральная", "Ближе к площадке", "Фан-сектор", "VIP"]]], hall: "Сектор", seat: true },
+    fight: { title: "Сектор и места", pick: [["zone", "Где сидеть", ["У ринга", "Нижние трибуны", "Верхние трибуны", "VIP-стол"]]], hall: "Сектор", seat: true },
+    forum: { title: "Участие", pick: [["kind", "Участие", ["Очно", "Онлайн"]], ["zone", "Тариф", ["Стандарт", "Бизнес", "VIP", "Студенческий"]]] },
+    hackathon: { title: "Участие", pick: [["kind", "Участие", ["Очно", "Онлайн"]], ["zone", "Кто вы", ["Участник", "Команда", "Зритель"]]] },
+    lecture: { title: "Участие", pick: [["kind", "Участие", ["Очно", "Онлайн"]], ["zone", "Занятие", ["Групповое", "Индивидуальное"]]] },
+    entry: { title: "Билет", pick: [["zone", "Билет", ["Взрослый", "Детский", "Льготный", "Семейный"]]] },
+  };
+  var ASK_OF = { movie: "movie", filmfest: "movie", theatre: "stage", show: "stage", blogers: "stage", kids: "kids", standup: "standup", rap: "music", pop: "music", rock: "music", electro: "music",
+    fest: "fest", party: "party", sport: "sport", esports: "sport", fight: "fight", hackathon: "hackathon", lecture: "lecture", expo: "entry", food: "entry",
+    finance: "forum", business: "forum", marketing: "forum", crypto: "forum", it: "forum", ai: "forum", startup: "forum" };
+  var AK = null;
+  function openAsk(f, evs, date) {
+    var by = {}, vens = [];
+    evs.forEach(function (e) {
+      e.offers.forEach(function (o) {
+        if (o.seats) return;
+        var name = e.venue || o.seller, k = name.toLowerCase();
+        if (!by[k]) vens.push(by[k] = { name: name, offers: [] });
+        if (!by[k].offers.some(function (x) { return x.url === o.url; })) by[k].offers.push(o);
+      });
+    });
+    vens.forEach(function (v) { v.offers.sort(function (a, b) { return (a.price_from == null) - (b.price_from == null) || a.price_from - b.price_from; }); });
+    stSeq++;
+    AK = { title: f.title, city: f.city, movie: f.category === "movie", vens: vens, ven: vens.length === 1 ? vens[0] : null, date: date || "", time: "", hall: "", row: "", place: "", kind: "", zone: "", age: "", count: "", budget: "", ask: ASK[ASK_OF[f.category] || "stage"], done: false };
+    $("st-sub").textContent = f.title + " · " + f.city;
+    openSheet("seat-sheet"); paintAsk();
+    $("seat-sheet").querySelector(".box").scrollTop = 0;
+  }
+  function askSeats() { return [AK.row && "ряд " + AK.row, AK.place && (/[^0-9]/.test(AK.place) ? "места " : "место ") + AK.place].filter(Boolean).join(", "); }
+  function askFacts() {
+    var ven = AK.ven, o = ven.offers[0], cur = o.currency, k = Number(AK.count) || 1;
+    return [[AK.movie ? "Кинотеатр" : "Площадка", ven.name], ["Когда", [AK.date && fmtDate(AK.date), AK.time].filter(Boolean).join(", ")]]
+      .concat(AK.ask.pick.map(function (p) { return [p[1], AK[p[0]]]; }))
+      .concat([[AK.ask.hall, AK.hall], ["Места", askSeats()], ["Возраст ребёнка", AK.age], ["Билетов", AK.count], ["Бюджет на билет", AK.budget && "до " + money(Number(AK.budget), cur)],
+        ["Итого", k > 1 && o.price_from ? "от " + money(o.price_from * k, cur) : ""]])
+      .filter(function (r) { return r[0] && r[1]; });
+  }
+  function paintAsk() {
+    var box = $("st-body"), foot = $("st-foot"), n = 1; box.textContent = ""; foot.textContent = "";
+    $("st-title").textContent = AK.done ? "Ваша заявка" : "Заявка на билеты";
+    foot.hidden = AK.done;
+    if (AK.done) return paintAsked(box);
+    function field(k, label, a) {
+      a.value = AK[k]; a["aria-label"] = label;
+      a.oninput = function () { AK[k] = this.value.trim(); footer(); };
+      return el("div", {}, [el("label", { text: label }), el("input", a)]);
+    }
+    function footer() {
+      foot.textContent = "";
+      var miss = [!AK.ven && (AK.movie ? "кинотеатр" : "площадку"), !AK.date && "дату"].filter(Boolean);
+      foot.appendChild(el("p", { text: miss.length ? "Осталось выбрать: " + miss.join(", ") : askFacts().slice(2).filter(function (r) { return r[0] !== "Итого"; }).map(function (r) { return /^(Билетов|Бюджет)/.test(r[0]) ? r[0].toLowerCase() + ": " + r[1] : r[1]; }).join(" · ") || "Остальное можно не указывать" }));
+      var b = el("button", { class: "big", text: "Найти билеты", onclick: function () { haptic(); AK.done = true; paintAsk(); $("seat-sheet").querySelector(".box").scrollTop = 0; } });
+      b.disabled = !!miss.length; foot.appendChild(b);
+    }
+    box.appendChild(stStep(n++, AK.movie ? "Кинотеатр" : "Площадка", [el("div", { class: "pick" }, AK.vens.map(function (v) {
+      var o = v.offers[0];
+      return pk(v.name, o.price_from != null ? "от " + money(o.price_from, o.currency) : "цена на сайте", v === AK.ven, function () { AK.ven = v; paintAsk(); });
+    }))]));
+    var now = new Date(), day = new Date(now - now.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+    box.appendChild(stStep(n++, "Дата и время", [el("div", { class: "ask2" }, [field("date", "Дата", { type: "date", min: day }), field("time", "Время", { type: "time" })])]));
+    // Повторное нажатие снимает выбор: все параметры, кроме площадки и даты, необязательны.
+    function chips(k, label, list) {
+      return el("div", {}, [el("label", { text: label }), el("div", { class: "pick" }, list.map(function (x) {
+        return el("button", { class: "pk" + (AK[k] === x ? " on" : ""), "aria-pressed": AK[k] === x ? "true" : "false", onclick: function () { haptic(); AK[k] = AK[k] === x ? "" : x; paintAsk(); } }, [el("b", { text: x })]); }))]);
+    }
+    var q = AK.ask;
+    box.appendChild(stStep(n++, q.title, q.pick.map(function (p) { return chips(p[0], p[1], p[2]); }).concat([
+      q.hall ? field("hall", q.hall, { type: "text", maxlength: "60", placeholder: "Если знаете" }) : null,
+      q.seat ? el("div", { class: "ask2" }, [field("row", "Ряд", { type: "text", maxlength: "10", placeholder: "7" }), field("place", "Места", { type: "text", maxlength: "30", placeholder: "12, 13" })]) : null,
+      q.age ? field("age", "Возраст ребёнка", { type: "text", inputmode: "numeric", maxlength: "10", placeholder: "Например, 5" }) : null].filter(Boolean))));
+    var cur = ((AK.ven || AK.vens[0]).offers[0] || {}).currency;
+    box.appendChild(stStep(n++, "Сколько и за сколько", [chips("count", "Билетов", ["1", "2", "3", "4", "5", "6"]),
+      field("budget", "Бюджет на один билет, " + (cur === "RUB" ? "₽" : cur === "BYN" ? "Br" : cur), { type: "number", min: "0", inputmode: "decimal", placeholder: "Не важно" }),
+      el("p", { class: "meta", style: "margin:9px 0 0", text: "Остаток билетов у этого продавца бот пока не видит. Есть ли нужные, покажет касса." })]));
+    footer();
+  }
+  function paintAsked(box) {
+    var dl = el("dl"), facts = askFacts(), min = AK.ven.offers[0], over = "";
+    if (Number(AK.budget) && min.price_from > Number(AK.budget)) {
+      over = "Здесь билеты от " + money(min.price_from, min.currency) + ", это выше вашего бюджета.";
+      var fit = AK.vens.filter(function (v) { return v.offers[0].price_from != null && v.offers[0].currency === min.currency && v.offers[0].price_from <= Number(AK.budget); })[0];
+      if (fit) over += " Подходит по цене: " + fit.name + ", от " + money(fit.offers[0].price_from, min.currency) + ".";
+    }
+    facts.forEach(function (r) { dl.appendChild(el("dt", { text: r[0] })); dl.appendChild(el("dd", { text: r[1] })); });
+    box.appendChild(el("div", { class: "answer" }, [
+      el("div", { class: "hd no" }, [el("b", { text: "Проверьте в кассе" }), "Бот не видит остаток билетов у этого продавца: есть ли нужные, покажет касса"]),
+      el("div", { class: "bd" }, [dl, over ? el("p", { class: "err", style: "margin:0 0 10px", text: over }) : null, el("p", { class: "meta", style: "margin:0 0 10px", text: "Откройте продавца и выберите там билеты по этой заявке." })].concat(AK.ven.offers.map(function (o, i) {
+        return el("button", { class: "big" + (i ? " alt" : ""), text: (AK.ven.offers.length > 1 ? o.seller : "Перейти к покупке") + (o.price_from != null ? " · от " + money(o.price_from, o.currency) : ""), onclick: function () { openLink(ORIGIN + "/api/go/" + o.id); } });
+      })))]));
+    box.appendChild(el("button", { class: "big alt", text: "Скопировать заявку", onclick: function () {
+      var b = this, t = [AK.title + ", " + AK.city].concat(facts.map(function (r) { return r[0] + ": " + r[1]; })).join("\n");
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(function () { b.textContent = "Скопировано"; }, function () { alertMsg(t); }); else alertMsg(t);
+    } }));
+    box.appendChild(el("button", { class: "big alt", style: "margin-bottom:18px", text: "Изменить заявку", onclick: function () { AK.done = false; paintAsk(); } }));
+  }
+
   // Мои заявки в профиле
   function loadRequests() {
     var box = $("p-seats"); box.textContent = "";

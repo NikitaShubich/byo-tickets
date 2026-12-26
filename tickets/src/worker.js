@@ -1424,7 +1424,8 @@ export async function attachOffers(env, events) {
     if (e.offers_json) {
       const all = JSON.parse(e.offers_json).map((o, i) => ({ id: `a/${e.id}/${i}`, event_id: e.id, seller: o.seller, url: o.url,
         price_from: o.price, currency: o.currency, clicks: i === 0 ? e.clicks : 0 }));
-      if (all.some((o) => seats.seatRef(o.url))) e.seats = true; // можно составить заявку на место
+      // seats: касса показывает схему зала, бот может проверить места. У остальных заявка без проверки.
+      for (const o of all) if (seats.seatRef(o.url)) o.seats = e.seats = true;
       e.offers = cinemasOnly(e, all);
     } else e.offers = offers.filter((o) => o.event_id === e.id);
     delete e.offers_json; delete e.ext_key;
