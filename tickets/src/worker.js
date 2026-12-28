@@ -234,7 +234,7 @@ async function route(request, env, url) {
   if (path === "/api/events/family" && method === "GET") {
     const title = (url.searchParams.get("title") || "").trim();
     const cat = url.searchParams.get("cat") || "";
-    return json({ events: await familyEvents(env, title, cat) });
+    return json({ events: await familyEvents(env, title, cat, await visibleFrom(env)) });
   }
   if (path === "/api/events" && method === "GET") {
     const q = (url.searchParams.get("q") || "").trim();
@@ -244,8 +244,9 @@ async function route(request, env, url) {
     const country = url.searchParams.get("country") || "";
     // «Вся Россия» / «Вся Беларусь»: показываем только при городе своей страны (или без города).
     const nationwide = (c) => NATIONWIDE.test(c) && (!country || (country === "BY" ? /беларус/i : /росси/i).test(c));
+    const from = await visibleFrom(env);
     const where = ["date >= ?"];
-    const args = [today()];
+    const args = [from];
     if (cat) { where.push("category = ?"); args.push(cat); }
     else if (group) {
       const ids = CATEGORIES.filter((c) => c.group === group).map((c) => c.id);
@@ -258,13 +259,13 @@ async function route(request, env, url) {
     if (!city && !q) where.push("ext_key IS NULL");
     const { results: all } = await env.DB.prepare(
       `SELECT id, title, category, city, venue, date, image, description, promoted_until, ext_key, offers_json, clicks
-       FROM events WHERE ${where.join(" AND ")} ORDER BY date ASC LIMIT 1500`
-    ).bind(...args).all();
+       FROM events WHERE ${where.join(" AND ")} ORDER BY date < ?, date ASC LIMIT 1500`
+    ).bind(...args, today()).all();
     const t = today();
     const events = all
       .filter((e) => e.ext_key ? true : match(q, e.title, e.venue, e.description) && (match(city, e.city) || (city && nationwide(e.city)) || (!city && NATIONWIDE.test(e.city))))
-      .map((e) => ({ ...e, promoted: !!e.promoted_until && e.promoted_until >= t }))
-      .sort((a, b) => (b.promoted - a.promoted) || (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+      .map((e) => ({ ...e, promoted: !!e.promoted_until && e.promoted_until >= t, past: isPast(e, t) }))
+      .sort((a, b) => (b.promoted - a.promoted) || (a.past - b.past) || (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
       .slice(0, 300);
     await attachOffers(env, events);
     return json({ events });
@@ -1434,7 +1435,7 @@ export async function attachOffers(env, events) {
 }
 
 // Все будущие события пачки (одно событие во всех городах), с продавцами. Нужны API и страницам сайта.
-export async function familyEvents(env, title, cat) {
+export async function familyEvents(env, title, cat, from = today()) {
   const key = famKey(title);
   if (!key || !cat) return [];
   // В SQL сужаем по самому длинному слову названия, точное совпадение пачки проверяем famKey.
@@ -1443,13 +1444,31 @@ export async function familyEvents(env, title, cat) {
   const { results } = await env.DB.prepare(
     `SELECT id, title, category, city, venue, date, image, description, promoted_until, ext_key, offers_json, clicks
      FROM events WHERE date >= ? AND category = ? AND (ext_key IS NULL OR search LIKE ?) ORDER BY date ASC LIMIT 2000`
-  ).bind(today(), cat, like).all();
+  ).bind(from, cat, like).all();
   const t = today();
   const events = results.filter((e) => famKey(e.title) === key).slice(0, 600)
-    .map((e) => ({ ...e, promoted: !!e.promoted_until && e.promoted_until >= t }));
+    .map((e) => ({ ...e, promoted: !!e.promoted_until && e.promoted_until >= t, past: isPast(e, t) }));
   await attachOffers(env, events);
   return events;
 }
+
+// Пауза автосбора (кончились бесплатные минуты GitHub Actions): владелец попросил ничего не убирать из бота,
+// пока сбор не заработает. Прошедшие события остаются в приложении с настоящей датой и пометкой past.
+// Пауза кончается сама, как только сбор добавит в базу новое событие; until — предохранитель.
+// На сайте для поисковиков и в постах канала прошедших событий нет.
+const HOLD = { from: "2026-12-28", until: "2027-01-31", lastScrape: Date.UTC(2026, 11, 25, 16) };
+let holdSeen = { at: 0, on: false };
+async function visibleFrom(env) {
+  const t = today();
+  if (t <= HOLD.from || t > HOLD.until) return t;
+  if (Date.now() - holdSeen.at > 10 * 60e3) {
+    const last = await env.DB.prepare("SELECT created_at FROM events WHERE ext_key IS NOT NULL ORDER BY id DESC LIMIT 1").first();
+    holdSeen = { at: Date.now(), on: !!last && last.created_at < HOLD.lastScrape };
+  }
+  return holdSeen.on ? HOLD.from : t;
+}
+// У фильма дата техническая (конец киношной недели), прошедшей её не считаем.
+const isPast = (e, t) => e.date < t && e.category !== "movie";
 
 // Ключ пачки: регистр, ё, кавычки и знаки, «фильм/концерт/спектакль» в начале, (sub) в конце не важны.
 export function famKey(title) {

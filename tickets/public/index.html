@@ -790,18 +790,18 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
     if (!events.length) return showEmpty($("city").value.trim() ? "Пока ничего не нашли. Попробуйте другой запрос, раздел или город." : "Выберите город вверху: покажем все события и цены у всех продавцов.");
     var l = $("list"); l.textContent = "";
     var fams = families(events);
-    var slides = pickSlides(events);
-    l.appendChild(carousel(slides));
+    var slides = pickSlides(events.filter(function (e) { return !e.past; }));
+    if (slides.length) l.appendChild(carousel(slides));
     var groups = {}, order = [];
     fams.forEach(function (f) { if (!groups[f.category]) { groups[f.category] = []; order.push(f.category); } groups[f.category].push(f); });
     order.forEach(function (cat) {
       l.appendChild(el("h2", { class: "sec", text: catName(cat) }));
       groups[cat].forEach(function (f) {
         var e = f.events[0], dd = new Date(e.date + "T12:00:00"), best = cheapest(f.events);
-        var places = famPlaces(f.events), dates = {}; f.events.forEach(function (x) { dates[x.date] = 1; });
+        var places = famPlaces(f.events), dates = {}; f.events.forEach(function (x) { if (!x.past) dates[x.date] = 1; });
         var nd = Object.keys(dates).length;
         var where = places > 1 ? nPlural(places, "площадка", "площадки", "площадок") : [e.venue || (e.offers[0] && e.offers[0].seller), e.city].filter(Boolean).join(" · ");
-        var when = e.category === "movie" ? "в кино" : nd > 1 ? nPlural(nd, "дата", "даты", "дат") : dd.getDate() + " " + MON[dd.getMonth()].toLowerCase();
+        var when = e.category === "movie" ? "в кино" : nd > 1 ? nPlural(nd, "дата", "даты", "дат") : dd.getDate() + " " + MON[dd.getMonth()].toLowerCase() + (e.past ? ", дата прошла" : "");
         l.appendChild(el("button", { class: "row-ev", onclick: function () { haptic(); openFamily(f); } }, [
           el("span", { class: "n", text: String(dd.getDate()).padStart(2, "0") }),
           el("span", { class: "i" }, [el("b", {}, [f.promoted ? el("span", { class: "badge", text: "Реклама" }) : null, f.title]),
@@ -844,16 +844,18 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
     var inCity = byCity[f.city] || [], byDate = {}, dates = [];
     inCity.forEach(function (e) { if (!byDate[e.date]) { byDate[e.date] = []; dates.push(e.date); } byDate[e.date].push(e); });
     dates.sort();
-    if (!byDate[f.date]) f.date = dates[0];
+    var isPast = function (d) { return byDate[d].every(function (e) { return e.past; }); };
+    if (!byDate[f.date]) f.date = dates.filter(function (d) { return !isPast(d); })[0] || dates[dates.length - 1];
     var step = 2;
     if (dates.length > 1 && f.category !== "movie") {
       box.appendChild(el("section", { class: "fam-step" }, [el("h3", {}, [el("b", { text: String(step++) }), "Дата"]),
-        el("div", { class: "pick" }, dates.map(function (d) { var x = new Date(d + "T12:00:00"); return pk(x.toLocaleDateString("ru-RU", { weekday: "short", day: "numeric", month: "short" }), fromText(byDate[d]), d === f.date, function () { f.date = d; paintFamily(); }); }))]));
+        el("div", { class: "pick" }, dates.map(function (d) { var x = new Date(d + "T12:00:00"); return pk(x.toLocaleDateString("ru-RU", { weekday: "short", day: "numeric", month: "short" }), isPast(d) ? "дата прошла" : fromText(byDate[d]), d === f.date, function () { f.date = d; paintFamily(); }); }))]));
     }
-    var evs = f.category === "movie" ? inCity : (byDate[f.date] || []);
+    var evs = f.category === "movie" ? inCity : (byDate[f.date] || []), past = evs.length > 0 && evs.every(function (e) { return e.past; });
+    if (past) box.appendChild(el("p", { class: "warn", style: "margin-top:16px" }, [el("b", { text: "Дата уже прошла" }), "Афиша временно не обновляется. Новые даты смотрите на сайте продавца."]));
     // Заявка есть у каждого события, где есть что купить. Если касса показывает схему зала, бот проверяет места,
     // если нет — собираем пожелания и ведём к продавцу (openAsk).
-    var date = f.category === "movie" ? null : f.date, seatEvs = [];
+    var date = f.category === "movie" || past ? null : f.date, seatEvs = [];
     evs.forEach(function (e) { if (e.seats && (f.category !== "movie" || !seatEvs.length) && !seatEvs.some(function (x) { return x.venue === e.venue; })) seatEvs.push(e); });
     var others = evs.some(function (e) { return e.offers.some(function (o) { return !o.seats; }); });
     var ask = function () { openAsk(f, evs, date); };
