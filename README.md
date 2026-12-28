@@ -7,3 +7,5 @@
 - `.github/workflows/`: ежедневный сбор афиши и сборка Android.
 
 Репозиторий открытый: не добавляйте сюда токены и пароли. `BOT_TOKEN` хранится в секретах Cloudflare.
+
+Выкладка: Cloudflare Workers Builds сам разворачивает воркер `byo-tickets` из папки `tickets/` при каждом пуше в `main`.
