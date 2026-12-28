@@ -697,7 +697,7 @@ function cleanLot(b, env) {
 // ---------- Автосбор афиши: приём данных от сборщика (tickets/scraper, GitHub Actions) ----------
 // Сборщик идёт по сайтам билетов и шлёт события пачками. Вход без секретов: GitHub Actions выдаёт
 // OIDC-токен, мы проверяем подпись GitHub и что он выписан для main ветки нашего репозитория.
-const INGEST_REPO = "nikitashubich/byo";
+const INGEST_REPO = "nikitashubich/byo-tickets";
 const INGEST_AUDIENCE = "byo-tickets";
 let jwksCache = null;
 async function verifyGithubOidc(request, env) {

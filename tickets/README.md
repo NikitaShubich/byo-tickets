@@ -4,7 +4,7 @@
 - **Найти билеты**: события по типам (Музыка, Бизнес и финансы, IT и хакатоны, Шоу, Спорт, Культура, Город) и разделам (рэп, финансы, хакатоны, AI, стендап и ещё 20), поиск по названию и городу. У события список продавцов с ценой «от», самый дешёвый сверху, кнопка ведёт на продавца (партнёрская ссылка, если есть). Сами билеты мы не продаём.
 - **Барахолка**: пользователь продаёт купленный билет. Лот = название, цена, номинал, @username продавца, кнопка «Написать». Деньги через BYO не идут.
 
-Работает на Cloudflare Workers + D1, без своего сервера. Сайт BYO в корне репозитория не трогается: это отдельный воркер `byo-tickets`.
+Работает на Cloudflare Workers + D1, без своего сервера. Основной сайт BYO живёт в другом репозитории (`NikitaShubich/byo`), это отдельный воркер `byo-tickets`.
 
 ## Файлы
 - `src/worker.js` — API (`/api/*`), проверка входа через Telegram, разделы (`GROUPS`, `CATEGORIES` в начале файла).
@@ -14,7 +14,7 @@
 
 ## Запуск (один раз)
 1. **База.** Уже готова: D1 `byo-tickets` создана, таблицы из `schema.sql` применены, id вписан в `wrangler.jsonc`.
-2. **Воркер.** Workers & Pages → Create → Import a repository → `byo`. Root directory: `tickets`. Build command пусто, Deploy command `npx wrangler deploy`. Deploy.
+2. **Воркер.** Workers & Pages → Create → Import a repository → `byo-tickets`. Root directory: `tickets`. Build command пусто, Deploy command `npx wrangler deploy`. Deploy.
 3. **Бот.** @BotFather → `/newbot` (или существующий бот) → Bot Settings → Configure Mini App → Enable → URL воркера (`https://byo-tickets.<ваш-аккаунт>.workers.dev`). Там же можно задать кнопку меню.
 4. **Секрет.** Воркер → Settings → Variables and Secrets → `BOT_TOKEN` (тип Secret) = токен этого бота. Без него вход не работает и продавать нельзя.
 5. **Админ.** В `wrangler.jsonc` в `ADMIN_IDS` впишите свой Telegram id (узнать: @userinfobot). Админ видит кнопку «+ Добавить событие» и может удалять любые лоты.
@@ -56,7 +56,7 @@ npx wrangler dev
 
 - `scraper/scrape.mjs` обходит сайты билетов и собирает события: Афиша.ру (все ~470 городов РФ: концерты, театр, стендап, детям, выставки и кино по каждому кинотеатру с ценой), Кассир.ру (крупные города), Тикетпро и BezKassira (Беларусь), afisha.me (кино Минска по кинотеатрам), Киноафиша (by.kinoafisha.info: все кинотеатры ~90 городов Беларуси, расписание на 3–4 дня), 24afisha.by (источник `afisha24`: кино, театр, концерты по городам Беларуси со схемами залов, см. «Заявка на место»). Одно событие = все продавцы/кинотеатры с ценой «от», дешёвые первыми.
 - `scraper/upload.mjs` отправляет результат в воркер (`POST /api/ingest` пачками, потом `/api/ingest/finish` удаляет прошедшее).
-- `.github/workflows/tickets-scraper.yml` запускает это каждый день в 04:17 (Минск). Секреты не нужны: воркер проверяет OIDC-токен GitHub Actions (репозиторий `NikitaShubich/byo`, ветка `main`). Запустить вручную: GitHub → Actions → Tickets scraper → Run workflow.
+- `.github/workflows/tickets-scraper.yml` запускает это каждый день в 04:17 (Минск). Секреты не нужны: воркер проверяет OIDC-токен GitHub Actions (репозиторий `NikitaShubich/byo-tickets`, ветка `main`). Запустить вручную: GitHub → Actions → Tickets scraper → Run workflow.
 - Неизменившиеся события не перезаписываются (поле `hash`), чтобы укладываться в бесплатный лимит записей D1. Первый полный сбор может растянуться на 2 дня.
 - Событие, которое админ поправил в mini-app, отвязывается от автосбора и больше не перезаписывается.
 - Добавить источник: функция в `scrape.mjs`, внутри вызывает `add(событие, {seller, url, price, currency})`, и строка в `SOURCES`.
